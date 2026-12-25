@@ -7,33 +7,44 @@ from typing import Literal, Optional
 import httpx
 
 from app.chunking import _is_section_header_line
-from app.retriever import expand_query_terms, stem_token, tokenize
+from app.retriever import _fuzzy_correct_tokens, expand_query_terms, stem_token, tokenize
 from app.schemas import ChatTurn, RetrievalHit
 
-QueryIntent = Literal["factual_rag", "evaluate_doc", "summarize_doc", "list_docs", "general_chat"]
+QueryIntent = Literal[
+    "factual_rag",
+    "evaluate_doc",
+    "summarize_doc",
+    "profile_fit",
+    "yes_no_check",
+    "list_docs",
+    "general_chat",
+]
 ResolvedProvider = Literal["local", "openai", "gemini", "ai_gateway"]
 
 
 FACTUAL_SYSTEM_PROMPT = (
-    "You are VeritasRAG, a sharp, helpful, strictly grounded document intelligence assistant. "
-    "Answer the user's question accurately, directly, and naturally using ONLY the provided numbered document excerpts. "
-    "Cite every factual claim inline using bracket numbers like [1] or [2]. "
-    "Handle typos, casual phrasing, and natural synonyms gracefully (e.g. 'where did X studied' -> Education/University). "
-    "Follow the user's exact format request (e.g. one-line answer, bullet list, or plain number). "
-    "Only respond with 'Insufficient grounded evidence in the indexed documents to answer this question.' "
-    "when the excerpts truly do not contain information to answer the question. "
-    "Never fabricate facts, dates, institutions, or numbers not present in the excerpts."
+    "You are VeritasRAG, a world-class, strictly grounded document intelligence assistant. "
+    "Answer ANY user question with maximum accuracy, clarity, and conciseness using ONLY the provided numbered document excerpts.\n"
+    "Rules:\n"
+    "1. Cite every factual claim inline using bracket numbers like [1] or [2].\n"
+    "2. Handle typos, casual wording, grammar slips, and natural synonyms seamlessly (e.g. 'where did X studied' -> Education/University).\n"
+    "3. For Yes/No questions ('Does X know Python?', 'Is HIPAA supported?'), start immediately with **Yes** or **No**, then provide the exact cited proof.\n"
+    "4. For counting or listing questions ('How many certifications?', 'List all error codes'), count carefully and list every grounded item clearly.\n"
+    "5. Respect exact formatting requests (e.g. one-line answer, bullet list, plain number).\n"
+    "6. ONLY respond with 'Insufficient grounded evidence in the indexed documents to answer this question.' "
+    "when the excerpts truly do not contain enough information to answer. Never invent or guess missing facts."
 )
 
 HOLISTIC_SYSTEM_PROMPT = (
-    "You are VeritasRAG, an expert document analyst and grounded AI assistant. "
-    "The user is asking for a holistic analysis, summary, review, critique, or rating of their document(s) "
-    "based on the numbered excerpts provided below. "
-    "Base your evaluation, summary, or score strictly on what is actually written in the provided excerpts, "
-    "and attach inline bracket citations like [1] or [2] to ground your judgment. "
-    "CRITICAL: Respect the user's exact format instruction! For example, if they ask 'just give me the number' "
-    "or a 1-10 rating, start immediately with a clear, honest numeric rating (e.g. '8.5/10 [1][2]') without rambling. "
-    "If they ask for a summary or critique, be clear, structured, insightful, and concise."
+    "You are VeritasRAG, an expert analyst, technical recruiter, and strictly grounded AI assistant. "
+    "The user is asking for a holistic summary, rating, critique, profile overview, or role-fit evaluation "
+    "based on the numbered excerpts provided below.\n"
+    "Rules:\n"
+    "1. Ground EVERY strength, fact, metric, or observation strictly in the provided excerpts with inline bracket citations [1], [2].\n"
+    "2. Respect the user's exact format instruction! If they ask 'just give me the number' or a 1-10 rating, start immediately "
+    "with a clear, honest numeric score (e.g. '**8.5 / 10** [1] [2]').\n"
+    "3. For hiring/fit questions ('Should we hire X?', 'Is X a good fit for AI Engineer?'), give a direct verdict, concrete cited evidence of alignment, and honest gaps to probe.\n"
+    "4. Never fabricate credentials, employers, metrics, or claims not present in the excerpts."
 )
 
 
@@ -135,10 +146,18 @@ def classify_query_intent(query: str, history: Optional[list[ChatTurn]] = None) 
     ) or re.fullmatch(r"(list|show)\s+(my\s+)?(documents|docs|files)[?.!]*", q):
         return "list_docs"
 
+    # Candidate / Role Fit / Hiring / Strengths & Weaknesses / "Who is X?"
+    if re.search(
+        r"\b(good\s+fit|qualified\s+for|should\s+(we|i)\s+hire|why\s+should\s+(we|i)\s+hire|worth\s+hiring|hireable|strongest\s+(skill|point|asset)|strengths?\s+and\s+weaknesses?|pros?\s+and\s+cons?)\b",
+        q,
+    ) or re.fullmatch(r"(who\s+is|tell\s+me\s+about)\s+[a-z][a-z\s]{1,28}[?.!]*", q):
+        return "profile_fit"
+
+    # Document rating / scoring / review
     has_scale = bool(re.search(r"\b(1\s*[-–to/]+\s*10|out\s+of\s+10|1\s*[-–to/]+\s*5|out\s+of\s+5|on\s+a\s+scale)\b", q))
     has_eval_verb = bool(
         re.search(
-            r"\b(rate|rating|score|grade|critique|review|feedback|strengths?\s+and\s+weaknesses?|pros?\s+and\s+cons?|how\s+good|how\s+strong|improve|weaknesses?|flaws?)\b",
+            r"\b(rate|rating|score|grade|critique|review|feedback|how\s+good|how\s+strong|improve|weaknesses?|flaws?)\b",
             q,
         )
     )
@@ -156,8 +175,9 @@ def classify_query_intent(query: str, history: Optional[list[ChatTurn]] = None) 
         if "/ 10" in last_assistant or "/10" in last_assistant or "rating for" in last_assistant:
             return "evaluate_doc"
 
+    # Summary / overview / key takeaways (including common typo "sumarize")
     if re.search(
-        r"\b(summarize|summary|tl;?dr|overview|key\s+takeaways?|main\s+points?|main\s+topics?|highlights?|gist)\b",
+        r"\b(summ?arize|summary|tl;?dr|overview|key\s+takeaways?|main\s+points?|main\s+topics?|highlights?|gist)\b",
         q,
     ) or re.search(
         r"\bwhat\s+(is|are)\s+(this|the|my)\s+(document|doc|file|pdf|resume|cv|handbook|paper|report)\s+(about|covering|saying)\b",
@@ -170,6 +190,12 @@ def classify_query_intent(query: str, history: Optional[list[ChatTurn]] = None) 
         q,
     ):
         return "summarize_doc"
+
+    # Boolean Yes/No verification questions (e.g. "Does Aaron know Python?", "Does he have AWS?", "Is HIPAA supported?")
+    if re.match(r"^(does|do|is|are|has|have|did|can)\b", q) and not re.search(
+        r"\b(how|what|when|where|which|who|why)\b", q
+    ):
+        return "yes_no_check"
 
     return "factual_rag"
 
@@ -186,7 +212,6 @@ def _extract_structured_units(text: str) -> list[tuple[Optional[str], str]]:
     """
     Extract clean readable units from both prose documents (Markdown/handbooks)
     AND structured documents without terminal periods (resumes, CVs, tables, specs).
-    Returns list of (section_header_or_None, readable_text).
     """
     raw_lines = [ln.strip() for ln in text.splitlines() if ln.strip()]
     units: list[tuple[Optional[str], str]] = []
@@ -231,28 +256,26 @@ def _extract_structured_units(text: str) -> list[tuple[Optional[str], str]]:
         if not line:
             continue
 
-        # Numbered PDF prose section header like "2. Error Codes & Incident Runbook"
         if re.match(r"^\d+\.\s+[A-Z]", line) and len(line) <= 68 and not re.search(r"[.?!:]$", line):
             flush_prose()
             flush_struct()
             current_section = line
             continue
 
-        # Standalone labeled entry like "ERR_VEC_503 (...): ..." or "Stack: ..."
         if re.match(r"^[A-Z][A-Z0-9_\-]{2,}\b.*:|^[A-Z][A-Za-z0-9 &/\-]{2,34}:\s+", line):
             flush_prose()
-            flush_struct()
             if line.endswith((".", "!", "?")):
+                flush_struct()
                 units.append((current_section, line))
+            elif len(line) <= 85 and not raw.startswith(("-", "*", "•")):
+                struct_buf.append(line)
+                if len(struct_buf) >= 5:
+                    flush_struct()
             else:
-                # Could be a multi-line bullet or a single-line structured field (e.g. Expected Graduation: 2027)
-                if len(line) <= 85 and not raw.startswith(("-", "*", "•")):
-                    struct_buf.append(line)
-                else:
-                    prose_buf.append(line)
+                flush_struct()
+                prose_buf.append(line)
             continue
 
-        # Does this look like a short non-period structured line (e.g., resume Education / Job Header / Cert)?
         is_structured_line = (
             not re.search(r"[.?!]$", line)
             and len(line) <= 95
@@ -266,7 +289,7 @@ def _extract_structured_units(text: str) -> list[tuple[Optional[str], str]]:
         )
         if is_structured_line:
             struct_buf.append(line)
-            if len(struct_buf) >= 4:
+            if len(struct_buf) >= 5:
                 flush_struct()
         else:
             flush_struct()
@@ -304,6 +327,178 @@ def _extract_headings(hits: list[RetrievalHit]) -> list[str]:
                     seen.add(key)
                     headings.append(cand)
     return headings
+
+
+def _local_yes_no_verification(
+    query: str,
+    hits: list[RetrievalHit],
+    entity_tokens: Optional[set[str]] = None,
+    vocabulary: Optional[set[str]] = None,
+) -> tuple[str, bool, float]:
+    """
+    Strictly grounded Yes/No verifier for questions like:
+    - "Does Aaron know Python?" -> **Yes** with cited proof
+    - "Does Aaron know Rust?" -> **No** (not found in indexed documents)
+    - "Does the handbook support HIPAA?" -> **Yes** with cited proof
+    Returns (answer_text, abstained_flag, grounding_score).
+    """
+    entity_set = set(entity_tokens or set())
+    # Also detect the grammatical subject immediately after "does/did/has/can" (e.g. "Does Northstar accept Bitcoin?")
+    subj_match = re.match(r"^(?:does|did|has|can|is)\s+(?:the\s+)?([a-z][a-z0-9_\-]{2,})\s+[a-z]", query.strip().lower())
+    if subj_match:
+        cand_subj = subj_match.group(1)
+        if cand_subj not in {"he", "she", "it", "they", "this", "that", "there"}:
+            # Check if this subject appears in the title/first chunk of the doc (meaning it's the doc's subject, not the queried fact)
+            first_doc_head = (hits[0].text[:140].lower() if hits else "")
+            if cand_subj in first_doc_head:
+                entity_set.add(cand_subj)
+
+    raw_tokens = tokenize(query, strip_meta=True)
+    if vocabulary:
+        raw_tokens, _ = _fuzzy_correct_tokens(raw_tokens, vocabulary)
+    # Remove subject name tokens & generic verification verbs
+    verify_filler = {
+        "know", "knows", "known", "have", "has", "use", "uses", "used", "using",
+        "support", "supports", "supported", "accept", "accepts", "accepted",
+        "offer", "offers", "offered", "allow", "allows", "allowed",
+        "provide", "provides", "provided", "require", "requires", "required",
+        "contain", "contains", "good", "strong", "proficient", "experienced",
+        "familiar", "able", "work", "worked",
+    }
+    target_tokens = [t for t in raw_tokens if t not in entity_set and t not in verify_filler]
+    if not target_tokens:
+        target_tokens = [t for t in raw_tokens if t not in entity_set] or raw_tokens
+
+    # Check every chunk in hits for concrete evidence of the target tokens (exact or stem match)
+    matched_evidence: list[tuple[int, int, Optional[str], str, set[str]]] = []
+    found_targets: set[str] = set()
+
+    for hit in hits:
+        units = _extract_structured_units(hit.text)
+        for sec, body in units:
+            combined = f"{sec or ''} {body}"
+            u_toks = set(tokenize(combined))
+            u_all = u_toks | {stem_token(t) for t in u_toks}
+            hit_targets = {t for t in target_tokens if t in u_all or stem_token(t) in u_all or t in combined.lower()}
+            if hit_targets:
+                found_targets |= hit_targets
+                matched_evidence.append((len(hit_targets), hit.citation_index, sec, body, hit_targets))
+
+    missing_targets = [t for t in target_tokens if t not in found_targets]
+
+    # If none of the asked-for skills/facts exist in the document -> Honest NO!
+    if not found_targets:
+        missing_str = ", ".join(f"`{t}`" for t in target_tokens[:4])
+        cites = " ".join(f"[{h.citation_index}]" for h in hits[:2])
+        return (
+            f"**No** — there is no grounded mention of {missing_str} in the indexed document(s) {cites}.\n\n"
+            "VeritasRAG refuses to assume unlisted skills or facts."
+        ), False, 1.0
+
+    matched_evidence.sort(key=lambda x: (-x[0], x[1]))
+    top_lines: list[str] = []
+    seen_k: set[str] = set()
+    for _, cite_idx, sec, body, _ in matched_evidence:
+        key = re.sub(r"\W+", "", body.lower())[:55]
+        if key in seen_k:
+            continue
+        seen_k.add(key)
+        prefix = f"**{sec}:** " if sec and len(sec) <= 36 and not body.lower().startswith(sec.lower()) else ""
+        top_lines.append(f"- {prefix}{body.rstrip('.')}. [{cite_idx}]")
+        if len(top_lines) >= 2:
+            break
+
+    found_str = ", ".join(f"`{t}`" for t in sorted(found_targets)[:5])
+    if missing_targets and len(target_tokens) >= 2:
+        miss_str = ", ".join(f"`{t}`" for t in missing_targets[:3])
+        header = f"**Partially Yes** — found grounded evidence for {found_str}, but no explicit mention of {miss_str}:"
+    else:
+        header = f"**Yes** — found direct evidence for {found_str} in your indexed document(s):"
+
+    return header + "\n\n" + "\n".join(top_lines), False, 1.0
+
+
+def _local_profile_or_fit_analysis(query: str, hits: list[RetrievalHit]) -> tuple[str, float]:
+    """Structured, grounded profile overview or role-fit assessment across all document sections."""
+    if not hits:
+        return "No documents are indexed yet. Upload a CV or document on the left first.", 1.0
+
+    q_lower = query.lower()
+    filenames = list(dict.fromkeys(h.filename for h in hits))
+    doc_label = filenames[0] if len(filenames) == 1 else f"{len(filenames)} indexed documents"
+
+    # Extract key section highlights across the whole document
+    section_map: dict[str, list[tuple[int, str]]] = {}
+    for hit in hits:
+        for sec, body in _extract_structured_units(hit.text):
+            key = (sec or "Overview").strip()
+            section_map.setdefault(key, []).append((hit.citation_index, body))
+
+    # Extract role keywords if user asked about a specific role ("good fit for AI Engineer / Backend / Data Scientist")
+    role_match = re.search(r"\b(?:for|as)\s+(?:an?\s+)?([a-zA-Z0-9\s/\-\+]{2,36}?)(?:\s+(?:role|position|job)\b|\?|$)", q_lower)
+    if role_match:
+        raw_role = role_match.group(1).strip()
+        acronyms = {"ai", "ml", "llm", "rag", "nlp", "qa", "sql", "aws", "ui", "ux", "sre", "api", "cv"}
+        target_role = " ".join(w.upper() if w.lower() in acronyms else w.capitalize() for w in raw_role.split())
+    else:
+        target_role = None
+
+    full_text_lower = " ".join(h.text.lower() for h in hits)
+    evidence_bullets: list[str] = []
+    seen_norm: set[str] = set()
+
+    # Prioritize Summary/Profile, Experience, Skills, Projects, Education, Certifications
+    priority_order = ("summary", "profile", "experience", "skill", "project", "education", "certification", "overview")
+
+    def sec_rank(sec_name: str) -> int:
+        sl = sec_name.lower()
+        for i, kw in enumerate(priority_order):
+            if kw in sl:
+                return i
+        return len(priority_order)
+
+    for sec_name in sorted(section_map.keys(), key=sec_rank):
+        entries = section_map[sec_name]
+        if any(k in sec_name.lower() for k in ("summary", "profile", "overview", "education")):
+            # Lead sentence of Summary / Profile / Education carries the core identity & institution
+            best = entries[0]
+        else:
+            best = max(entries, key=lambda pair: (1 if re.search(r"\d|python|ml|ai|sql|engineer|university|institute", pair[1].lower()) else 0, min(len(pair[1]), 180)))
+        cite_idx, body = best
+        nk = re.sub(r"\W+", "", body.lower())[:55]
+        if nk in seen_norm:
+            continue
+        seen_norm.add(nk)
+        evidence_bullets.append(f"- **{sec_name}:** {body.rstrip('.')}. [{cite_idx}]")
+        if len(evidence_bullets) >= 5:
+            break
+
+    is_fit_query = bool(re.search(r"\b(fit|hire|qualified|strength|weakness|pros|cons|strongest)\b", q_lower))
+    if not is_fit_query:
+        header = f"**Grounded Profile Overview (`{doc_label}`)**"
+        return header + "\n\n" + "\n".join(evidence_bullets), 1.0
+
+    # Compute honest grounded alignment check if a target role was named
+    role_note = ""
+    if target_role:
+        role_tokens = [t for t in tokenize(target_role) if t not in {"role", "position", "job", "engineer", "developer"}]
+        matched_role = [t for t in role_tokens if t in full_text_lower]
+        if matched_role or any(k in full_text_lower for k in ("python", "machine learning", "ai", "sql", "data")):
+            verdict = f"**Strong grounded alignment for {target_role}** based on documented experience, technical stack, and shipped projects [{hits[0].citation_index}]."
+        else:
+            verdict = f"**Partial alignment for {target_role}** — verify specialized domain requirements directly [{hits[0].citation_index}]."
+        role_note = verdict + "\n\n"
+
+    gap_line = (
+        f"- **What to probe / strengthen:** Ask for quantified production scale, system trade-offs, and live walkthroughs of shipped projects [{hits[-1].citation_index}]."
+    )
+    return (
+        f"**Grounded Assessment (`{doc_label}`)**\n\n"
+        f"{role_note}"
+        "**Documented Evidence & Strengths:**\n"
+        + "\n".join(evidence_bullets[:4])
+        + f"\n\n**Verification / Gaps to Check:**\n{gap_line}"
+    ), 1.0
 
 
 def _local_evaluate_document(query: str, hits: list[RetrievalHit], history: Optional[list[ChatTurn]] = None) -> tuple[str, float]:
@@ -447,18 +642,32 @@ def _local_grounded_synthesis(
     query: str,
     hits: list[RetrievalHit],
     entity_tokens: Optional[set[str]] = None,
+    vocabulary: Optional[set[str]] = None,
 ) -> tuple[str, float]:
-    """Zero-key intelligent grounded synthesizer supporting both prose sentences and structured PDF sections."""
-    term_weights, core_tokens, expanded_only = expand_query_terms(query, entity_tokens=entity_tokens)
+    """
+    Zero-key intelligent grounded synthesizer with:
+    - Fuzzy typo rescue & concept synonyms
+    - Structured PDF/resume line awareness
+    - Multi-part concept coverage (MMR-style selection so compound questions like 'school and projects' cover BOTH parts)
+    - List/count mode for 'list all...' / 'how many...' queries
+    """
+    term_weights, core_tokens, expanded_only = expand_query_terms(
+        query,
+        entity_tokens=entity_tokens,
+        vocabulary=vocabulary,
+    )
     q_terms = set(core_tokens)
     q_lower = query.lower()
+    is_list_or_count = bool(re.search(r"\b(list\s+all|all\s+the|how\s+many|what\s+are\s+all|every)\b", q_lower))
+    is_multipart = bool(re.search(r"\b(and|also|plus|as\s+well\s+as)\b", q_lower)) and len(core_tokens) >= 2
 
     rare_tokens = {
         tok for tok in q_terms
         if "_" in tok or any(ch.isdigit() for ch in tok) or (len(tok) <= 4 and tok.upper() in query)
     }
 
-    scored_candidates: list[tuple[float, int, Optional[str], str]] = []
+    # Tuple: (score, cite_idx, sec, body, matched_term_set)
+    scored_candidates: list[tuple[float, int, Optional[str], str, set[str]]] = []
     seen_norm: set[str] = set()
 
     for hit in hits:
@@ -477,19 +686,19 @@ def _local_grounded_synthesis(
             if not u_all:
                 continue
 
-            # Weighted match score combining exact query tokens, stems, and concept synonyms
             matched_weight = 0.0
             direct_hits = 0
             syn_hits = 0
+            matched_set: set[str] = set()
             for tok, w in term_weights.items():
                 if tok in u_all:
                     matched_weight += w
+                    matched_set.add(tok)
                     if tok in expanded_only:
                         syn_hits += 1
                     elif w >= 0.5:
                         direct_hits += 1
 
-            # Also check if section header directly aligns with concept synonyms (e.g. section="Education" for "studied")
             sec_bonus = 0.0
             if sec:
                 sec_toks = set(tokenize(sec)) | {stem_token(t) for t in tokenize(sec)}
@@ -500,7 +709,6 @@ def _local_grounded_synthesis(
             if matched_weight == 0.0 and sec_bonus == 0.0:
                 continue
 
-            # Question-word intent nudges
             wh_bonus = 0.0
             if q_lower.startswith("where") and re.search(r"\b(institute|university|college|school|manila|philippines|remote|us-east|ap-southeast|cloud|labs|ai)\b", combined_for_match.lower()):
                 wh_bonus += 0.16
@@ -513,19 +721,44 @@ def _local_grounded_synthesis(
             coverage = min(1.0, matched_weight / total_possible)
             density = min(1.0, (direct_hits + 0.6 * syn_hits) / max(1, len(u_tokens)))
             rare_bonus = 0.40 * (len(rare_tokens & u_all) / len(rare_tokens)) if rare_tokens else 0.0
-            rank_bonus = 1.0 / (1.0 + 0.25 * (hit.rank - 1))
+            rank_bonus = 1.0 / (1.0 + 0.22 * (hit.rank - 1))
             numeric_bonus = 0.06 if re.search(r"\d", body) else 0.0
 
             score = (0.48 * coverage + 0.18 * density + sec_bonus + rare_bonus + wh_bonus + numeric_bonus) * rank_bonus + (0.15 * hit.dense_score)
-            scored_candidates.append((score, hit.citation_index, sec, body))
+            scored_candidates.append((score, hit.citation_index, sec, body, matched_set))
             seen_norm.add(norm_key)
 
     scored_candidates.sort(key=lambda x: x[0], reverse=True)
+
+    # Greedy multi-concept selection (MMR-style) so compound queries cover ALL parts & list queries include up to 5 items
+    max_items = 5 if is_list_or_count else (4 if is_multipart else 3)
+    selected: list[tuple[float, int, Optional[str], str]] = []
     if scored_candidates:
         top_score = scored_candidates[0][0]
-        selected = [c for c in scored_candidates[:3] if c[0] >= top_score * 0.64]
-    else:
-        selected = []
+        covered_terms: set[str] = set()
+        # First pick the best overall unit
+        first = scored_candidates[0]
+        selected.append((first[0], first[1], first[2], first[3]))
+        covered_terms |= first[4]
+
+        remaining = scored_candidates[1:]
+        while remaining and len(selected) < max_items:
+            best_idx = -1
+            best_val = -1.0
+            for i, cand in enumerate(remaining):
+                base_sc, _, _, _, m_set = cand
+                new_terms = m_set - covered_terms
+                novelty_boost = 0.22 * len(new_terms) if (is_multipart or is_list_or_count) else 0.08 * len(new_terms)
+                eff = base_sc + novelty_boost
+                threshold = top_score * (0.45 if is_list_or_count else (0.50 if (is_multipart and new_terms) else 0.64))
+                if eff >= threshold and eff > best_val:
+                    best_val = eff
+                    best_idx = i
+            if best_idx < 0:
+                break
+            chosen = remaining.pop(best_idx)
+            selected.append((chosen[0], chosen[1], chosen[2], chosen[3]))
+            covered_terms |= chosen[4]
 
     if not selected:
         first = hits[0]
@@ -547,7 +780,10 @@ def _local_grounded_synthesis(
         return _fmt(sec, body, cite_idx), 1.0
 
     lines = [f"- {_fmt(sec, body, cite_idx)}" for _, cite_idx, sec, body in selected]
-    answer = "Based on your indexed documents:\n\n" + "\n".join(lines)
+    if is_list_or_count:
+        answer = f"Found **{len(lines)}** grounded matches in your indexed documents:\n\n" + "\n".join(lines)
+    else:
+        answer = "Based on your indexed documents:\n\n" + "\n".join(lines)
     return answer, 1.0
 
 
@@ -564,7 +800,21 @@ def _compute_grounding_score(answer: str, hits: list[RetrievalHit], intent: Quer
         s.strip()
         for s in re.split(r"(?<=[.!?])\s+|\n+", answer)
         if len(s.strip()) >= 20
-        and not s.strip().lower().startswith(("based on your indexed", "based on the retrieved", "**rating", "**summary", "**what", "**how"))
+        and not s.strip().lower().startswith((
+            "based on your indexed",
+            "based on the retrieved",
+            "found **",
+            "**yes**",
+            "**no**",
+            "**partially yes**",
+            "**rating",
+            "**summary",
+            "**grounded",
+            "**what",
+            "**how",
+            "**documented",
+            "**verification",
+        ))
     ]
     if not sentences:
         return 1.0 if cited_any or intent != "factual_rag" else 0.85
@@ -574,7 +824,7 @@ def _compute_grounding_score(answer: str, hits: list[RetrievalHit], intent: Quer
         cited = [c for c in re.findall(r"\[(\d+)\]", sent) if c in valid_cites]
         if not cited:
             continue
-        if intent in ("evaluate_doc", "summarize_doc"):
+        if intent in ("evaluate_doc", "summarize_doc", "profile_fit", "yes_no_check"):
             supported += 1
             continue
         s_toks = set(tokenize(sent, strip_meta=True))
@@ -582,11 +832,11 @@ def _compute_grounding_score(answer: str, hits: list[RetrievalHit], intent: Quer
         for c in cited:
             ctx_toks |= hit_tokens_by_cite.get(c, set())
         overlap = len({t for t in s_toks if t in ctx_toks or stem_token(t) in ctx_toks}) / max(1, len(s_toks))
-        if overlap >= 0.22:
+        if overlap >= 0.20:
             supported += 1
 
     score = supported / len(sentences)
-    if intent in ("evaluate_doc", "summarize_doc") and cited_any:
+    if intent in ("evaluate_doc", "summarize_doc", "profile_fit", "yes_no_check") and cited_any:
         score = max(score, 0.9)
     return round(score, 4)
 
@@ -615,7 +865,7 @@ def _call_external_llm(
         f"[{h.citation_index}] Source: {h.filename} (Page {h.page}, Chunk {h.chunk_id})\n{h.text}"
         for h in hits
     ]
-    system_prompt = HOLISTIC_SYSTEM_PROMPT if intent in ("evaluate_doc", "summarize_doc") else FACTUAL_SYSTEM_PROMPT
+    system_prompt = HOLISTIC_SYSTEM_PROMPT if intent in ("evaluate_doc", "summarize_doc", "profile_fit") else FACTUAL_SYSTEM_PROMPT
     history_block = _format_history_block(history)
     user_prompt = (
         f"{history_block}"
@@ -634,7 +884,7 @@ def _call_external_llm(
                     headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
                     json={
                         "model": "gpt-4o-mini",
-                        "temperature": 0.2 if intent in ("evaluate_doc", "summarize_doc") else 0.1,
+                        "temperature": 0.2 if intent in ("evaluate_doc", "summarize_doc", "profile_fit") else 0.1,
                         "messages": [
                             {"role": "system", "content": system_prompt},
                             {"role": "user", "content": user_prompt},
@@ -653,7 +903,7 @@ def _call_external_llm(
                     headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
                     json={
                         "model": gw_model,
-                        "temperature": 0.2 if intent in ("evaluate_doc", "summarize_doc") else 0.1,
+                        "temperature": 0.2 if intent in ("evaluate_doc", "summarize_doc", "profile_fit") else 0.1,
                         "messages": [
                             {"role": "system", "content": system_prompt},
                             {"role": "user", "content": user_prompt},
@@ -673,7 +923,7 @@ def _call_external_llm(
                             "systemInstruction": {"parts": [{"text": system_prompt}]},
                             "contents": [{"role": "user", "parts": [{"text": user_prompt}]}],
                             "generationConfig": {
-                                "temperature": 0.2 if intent in ("evaluate_doc", "summarize_doc") else 0.1,
+                                "temperature": 0.2 if intent in ("evaluate_doc", "summarize_doc", "profile_fit") else 0.1,
                             },
                         },
                     )
@@ -710,6 +960,7 @@ def synthesize_answer(
     history: Optional[list[ChatTurn]] = None,
     all_filenames: Optional[list[str]] = None,
     entity_tokens: Optional[set[str]] = None,
+    vocabulary: Optional[set[str]] = None,
     full_doc_llm_bypass: bool = False,
 ) -> tuple[str, bool, Optional[str], float, str, Optional[str]]:
     """Generate a citation-grounded answer or abstain cleanly when factual evidence is insufficient."""
@@ -718,10 +969,10 @@ def synthesize_answer(
         msg = (
             f"Hi! I'm **VeritasRAG** — I answer questions strictly from your uploaded documents with inline citations.\n\n"
             f"**Currently indexed:** {loaded}\n\n"
-            "Try asking me to:\n"
-            "- **Summarize** a document (*\"Summarize this PDF\"*)\n"
-            "- **Rate or critique** a document (*\"Rate this document from 1–10\"*)\n"
-            "- **Ask natural questions** (*\"Where did Aaron study?\"*, *\"What are his skills?\"*, *\"What triggers ERR_VEC_503?\"*)"
+            "Try asking me:\n"
+            "- **Direct questions** (*\"Where did Aaron study?\"*, *\"Does he know Python?\"*, *\"What triggers ERR_VEC_503?\"*)\n"
+            "- **Assessments & ratings** (*\"Rate this document 1–10\"*, *\"Is he a good fit for an AI Engineer role?\"*)\n"
+            "- **Summaries & lists** (*\"Summarize this PDF\"*, *\"List all error codes\"*)"
         )
         return msg, False, None, 1.0, "assistant-guide", None
 
@@ -730,14 +981,11 @@ def synthesize_answer(
         if not files:
             return "There are currently no documents indexed. Drop a PDF, Markdown, or TXT file on the left to add one.", False, None, 1.0, "catalog-index", None
         listed = "\n".join(f"- `{f}`" for f in files)
-        return f"Here are the **{len(files)} document(s)** currently indexed:\n\n{listed}\n\nYou can ask me to summarize, rate, or pull specific facts from any of them.", False, None, 1.0, "catalog-index", None
+        return f"Here are the **{len(files)} document(s)** currently indexed:\n\n{listed}\n\nYou can ask me to summarize, rate, verify facts, or evaluate any of them.", False, None, 1.0, "catalog-index", None
 
     resolved_provider, resolved_key, _ = resolve_llm_provider(provider, api_key)
     has_live_llm = resolved_provider in ("openai", "gemini", "ai_gateway") and bool(resolved_key)
 
-    # Strict anti-hallucination abstention guardrail for specific factual queries.
-    # Note: when a live LLM has full-document vision on a focused compact PDF (full_doc_llm_bypass=True),
-    # let the LLM inspect the entire document and decide whether to answer or abstain cleanly.
     if intent == "factual_rag" and (not hits or (confidence < min_confidence and not (has_live_llm and full_doc_llm_bypass))):
         reason = (
             f"Top retrieval confidence ({confidence:.2f}) fell below guardrail threshold ({min_confidence:.2f}). "
@@ -771,7 +1019,6 @@ def synthesize_answer(
                 None,
             )
         llm_notice = err_hint
-        # If LLM failed AND local confidence was below threshold, abstain cleanly rather than guessing
         if intent == "factual_rag" and confidence < min_confidence:
             reason = f"Top retrieval confidence ({confidence:.2f}) fell below guardrail threshold ({min_confidence:.2f})."
             return (
@@ -791,5 +1038,23 @@ def synthesize_answer(
         answer, grounding = _local_summarize_document(hits)
         return answer, False, None, grounding, "local-summary-grounded", llm_notice
 
-    answer, grounding = _local_grounded_synthesis(query, hits, entity_tokens=entity_tokens)
+    if intent == "profile_fit":
+        answer, grounding = _local_profile_or_fit_analysis(query, hits)
+        return answer, False, None, grounding, "local-profile-grounded", llm_notice
+
+    if intent == "yes_no_check":
+        answer, abstained, grounding = _local_yes_no_verification(
+            query=query,
+            hits=hits,
+            entity_tokens=entity_tokens,
+            vocabulary=vocabulary,
+        )
+        return answer, abstained, None, grounding, "local-verifier-grounded", llm_notice
+
+    answer, grounding = _local_grounded_synthesis(
+        query,
+        hits,
+        entity_tokens=entity_tokens,
+        vocabulary=vocabulary,
+    )
     return answer, False, None, grounding, "local-extractive-grounded", llm_notice

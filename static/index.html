@@ -1464,6 +1464,10 @@
           ? `<span class="trust-badge trust-ok">⭐ Grounded Document Review · ${(data.grounding_score * 100).toFixed(0)}% Cited</span>`
           : data.intent === "summarize_doc"
           ? `<span class="trust-badge trust-ok">✨ Grounded Summary · ${(data.grounding_score * 100).toFixed(0)}% Cited</span>`
+          : data.intent === "profile_fit"
+          ? `<span class="trust-badge trust-ok">🎯 Grounded Assessment · ${(data.grounding_score * 100).toFixed(0)}% Cited</span>`
+          : data.intent === "yes_no_check"
+          ? `<span class="trust-badge trust-ok">✓ Evidence Check · ${(data.grounding_score * 100).toFixed(0)}% Verified</span>`
           : `<span class="trust-badge trust-ok">✓ Verified from Your Docs · ${(data.grounding_score * 100).toFixed(0)}% Grounded</span>`;
 
         const formattedAnswer = formatAnswerHtml(data.answer, tid);
@@ -1476,7 +1480,12 @@
           ? `<div class="guard-explain"><strong>Why it stopped:</strong> Match confidence was <strong>${(data.confidence_score * 100).toFixed(1)}%</strong> (below safety minimum). Instead of making up an answer, VeritasRAG abstained.</div>`
           : "";
 
-        const sourceChips = data.citations.slice(0, 4).map(h => `
+        const citedNums = new Set([...data.answer.matchAll(/\[(\d+)\]/g)].map(m => Number(m[1])));
+        const prioritizedHits = [
+          ...data.citations.filter(h => citedNums.has(h.citation_index)),
+          ...data.citations.filter(h => !citedNums.has(h.citation_index)),
+        ];
+        const sourceChips = prioritizedHits.slice(0, 4).map(h => `
           <button class="source-chip" onclick="toggleProof(${tid}, ${h.citation_index})">
             <span class="cite-btn" style="margin:0;">[${h.citation_index}]</span>
             ${escapeHtml(h.filename)} <span style="color:var(--muted);">p.${h.page}</span>

@@ -294,12 +294,12 @@ def query_rag(payload: QueryRequest) -> QueryResponse:
         if valid:
             allowed_ids = valid
 
-    # When the user asks holistically about "the document" / "this pdf" and has uploaded a file,
+    # When the user asks holistically about "the document" / "this pdf" / profile fit and has uploaded a file,
     # focus cleanly on their most recent uploaded document unless they explicitly scoped otherwise.
-    if allowed_ids is None and intent in ("evaluate_doc", "summarize_doc"):
+    if allowed_ids is None and intent in ("evaluate_doc", "summarize_doc", "profile_fit"):
         uploaded = store.uploaded_doc_ids()
         if uploaded:
-            if references_single_uploaded_doc(payload.query) or len(uploaded) == 1:
+            if references_single_uploaded_doc(payload.query) or len(uploaded) == 1 or intent == "profile_fit":
                 allowed_ids = {uploaded[-1]}
             else:
                 allowed_ids = set(uploaded)
@@ -320,33 +320,34 @@ def query_rag(payload: QueryRequest) -> QueryResponse:
         hits = []
         confidence = 1.0
         emb_backend = "intent-router"
-    elif intent in ("evaluate_doc", "summarize_doc"):
+    elif intent in ("evaluate_doc", "summarize_doc", "profile_fit"):
         hits = store.retriever.sample_document_chunks(
             allowed_doc_ids=allowed_ids,
-            max_chunks=max(payload.top_k, 8),
+            max_chunks=max(payload.top_k, 10),
         )
         confidence = 0.92 if hits else 0.0
         emb_backend = "full-doc-sampler"
     else:
+        effective_top_k = max(payload.top_k, 6) if (has_live_llm or intent == "yes_no_check") else payload.top_k
         hits, confidence, emb_backend = store.retriever.retrieve(
             query=payload.query,
-            top_k=payload.top_k,
+            top_k=effective_top_k,
             mode=payload.mode,
             dense_weight=payload.dense_weight,
             provider=resolved_provider,
             api_key=resolved_key,
             allowed_doc_ids=allowed_ids,
         )
-        # When a live LLM (Gemini/OpenAI) is answering on a focused compact document (<= 12 chunks, e.g. 1-3 page CV/PDF),
-        # append any remaining chunks of that focused document after the top hits so the LLM has 100% visibility with zero missed facts.
-        if has_live_llm and allowed_ids is not None:
+        # For yes/no checks on a compact focused document (<= 14 chunks), inspect ALL chunks so we never falsely say "No" to a skill on page 2!
+        if (has_live_llm or intent == "yes_no_check") and allowed_ids is not None:
             scoped_chunks = [c for c in store.chunks if c.doc_id in allowed_ids]
-            if 0 < len(scoped_chunks) <= 12:
-                full_doc_llm_bypass = True
+            if 0 < len(scoped_chunks) <= 14:
+                if has_live_llm:
+                    full_doc_llm_bypass = True
                 existing_ids = {h.chunk_id for h in hits}
                 next_pos = len(hits) + 1
                 for c in scoped_chunks:
-                    if c.chunk_id in existing_ids or next_pos > 10:
+                    if c.chunk_id in existing_ids or next_pos > 14:
                         continue
                     hits.append(
                         RetrievalHit(
@@ -378,6 +379,7 @@ def query_rag(payload: QueryRequest) -> QueryResponse:
         history=payload.history,
         all_filenames=all_filenames,
         entity_tokens=entity_tokens,
+        vocabulary=store.retriever.bm25.vocabulary,
         full_doc_llm_bypass=full_doc_llm_bypass,
     )
     t_end = time.perf_counter()

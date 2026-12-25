@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import difflib
 import math
 import re
 from collections import Counter
@@ -32,7 +33,10 @@ QUERY_META_STOPWORDS = {
     "page", "pages", "text", "content", "contents", "number", "numnber",
     "explain", "explanation", "describe", "answer", "question", "detail",
     "details", "info", "information", "simply", "short", "brief", "briefly",
-    "resume", "cv", "person", "candidate",
+    "resume", "cv", "person", "candidate", "mention", "mentioned", "mentions",
+    "listed", "list", "include", "included", "includes", "say", "says",
+    "stated", "state", "written", "write", "find", "check", "verify",
+    "many", "much", "count", "total", "give", "provide",
 }
 
 # Universal concept synonym bridge so natural-language queries ("where did X study", "past jobs",
@@ -44,7 +48,7 @@ CONCEPT_GROUPS: list[tuple[set[str], list[str]]] = [
             "university", "universities", "uni", "graduate", "graduated", "graduating",
             "graduation", "degree", "degrees", "major", "bachelor", "bachelors",
             "master", "masters", "phd", "academic", "gpa", "campus", "course",
-            "student", "education", "educational", "institute", "alma",
+            "student", "education", "educational", "institute", "alma", "studied",
         },
         [
             "education", "university", "institute", "college", "technology",
@@ -55,9 +59,9 @@ CONCEPT_GROUPS: list[tuple[set[str], list[str]]] = [
     (
         {
             "work", "worked", "working", "works", "job", "jobs", "career",
-            "employer", "employers", "intern", "interned",
-            "internship", "internships", "role", "roles", "position", "positions",
-            "employment", "experience", "experienced", "background",
+            "employer", "employers", "intern", "interned", "internship",
+            "internships", "role", "roles", "position", "positions",
+            "employment", "experience", "experienced", "background", "employed",
         },
         [
             "experience", "engineering", "intern", "engineer", "contractor",
@@ -69,7 +73,7 @@ CONCEPT_GROUPS: list[tuple[set[str], list[str]]] = [
             "skill", "skills", "skilled", "tech", "stack", "tool", "tools",
             "coding", "code", "programming", "language", "languages", "framework",
             "frameworks", "library", "libraries", "proficient", "expertise",
-            "technologies", "technology",
+            "technologies", "technology", "capable", "abilities",
         },
         [
             "skills", "technical", "python", "sql", "pandas", "numpy",
@@ -92,7 +96,7 @@ CONCEPT_GROUPS: list[tuple[set[str], list[str]]] = [
         {
             "contact", "reach", "email", "mail", "phone", "mobile", "call",
             "live", "lives", "living", "based", "location", "city", "country",
-            "address", "github", "linkedin", "website", "number",
+            "address", "github", "linkedin", "website", "timezone", "utc",
         },
         [
             "email", "gmail", "phone", "mobile", "remote", "location",
@@ -131,6 +135,16 @@ CONCEPT_GROUPS: list[tuple[set[str], list[str]]] = [
             "oauth", "jwt", "rbac", "retention", "audit", "governance",
         ],
     ),
+    (
+        {
+            "error", "errors", "code", "codes", "timeout", "outage", "incident",
+            "runbook", "rollback", "failure", "fails", "fail", "latency", "sla",
+        },
+        [
+            "error", "codes", "incident", "runbook", "timeout", "rollback",
+            "latency", "sla", "milliseconds", "p95", "p99", "5xx",
+        ],
+    ),
 ]
 
 
@@ -165,21 +179,59 @@ def tokenize(text: str, strip_meta: bool = False) -> list[str]:
     return [tok for tok in raw if len(tok) > 1 and tok not in blocked]
 
 
+def _fuzzy_correct_tokens(tokens: list[str], vocabulary: set[str]) -> tuple[list[str], dict[str, str]]:
+    """
+    Rescue misspellings (e.g. 'pythn' -> 'python', 'experiance' -> 'experience', 'universty' -> 'university')
+    against the corpus vocabulary + known concept triggers without mutating out-of-scope domain words.
+    """
+    if not vocabulary:
+        return tokens, {}
+
+    all_triggers: set[str] = set()
+    for triggers, _ in CONCEPT_GROUPS:
+        all_triggers |= triggers
+    search_vocab = list(vocabulary | all_triggers)
+
+    corrected: list[str] = []
+    replacements: dict[str, str] = {}
+    for tok in tokens:
+        if (
+            tok in vocabulary
+            or tok in all_triggers
+            or stem_token(tok) in vocabulary
+            or len(tok) < 5
+            or any(ch.isdigit() for ch in tok)
+            or "_" in tok
+        ):
+            corrected.append(tok)
+            continue
+        # High cutoff (0.82) prevents false matches like 'profit' -> 'profile' or 'pizza' -> anything
+        matches = difflib.get_close_matches(tok, search_vocab, n=1, cutoff=0.82)
+        if matches and abs(len(matches[0]) - len(tok)) <= 2 and matches[0][0] == tok[0]:
+            corrected.append(matches[0])
+            replacements[tok] = matches[0]
+        else:
+            corrected.append(tok)
+    return corrected, replacements
+
+
 def expand_query_terms(
     query: str,
     entity_tokens: Optional[set[str]] = None,
+    vocabulary: Optional[set[str]] = None,
 ) -> tuple[dict[str, float], list[str], set[str]]:
     """
     Build weighted query term map combining:
-    - Exact tokens (weight 1.0, downweighted to 0.20 if token is purely a filename/subject entity when topic terms exist)
+    - Exact tokens (with fuzzy typo rescue & filename-entity downweighting when topic terms exist)
     - Morphological stems (weight 0.85)
-    - Concept synonym bridges (weight 0.50) so natural paraphrases ("studied" -> "education/institute/degree") hit Rank 1
+    - Concept synonym bridges (weight 0.52) so natural paraphrases hit Rank 1
     Returns (term_weights, core_query_tokens, expanded_only_tokens).
     """
     raw_tokens = tokenize(query, strip_meta=True) or tokenize(query, strip_meta=False)
-    entity_set = entity_tokens or set()
+    if vocabulary:
+        raw_tokens, _ = _fuzzy_correct_tokens(raw_tokens, vocabulary)
 
-    # Only downweight subject/filename entity tokens (e.g. "aaron" in "Aaron_CV.pdf") when other topic words exist
+    entity_set = entity_tokens or set()
     non_entity_tokens = [t for t in raw_tokens if t not in entity_set]
     downweight_entities = bool(entity_set and non_entity_tokens)
 
@@ -193,7 +245,6 @@ def expand_query_terms(
         if st != tok:
             weights[st] = max(weights.get(st, 0.0), base_w * 0.85)
 
-    # Expand concept synonyms based on raw tokens + stems (ignoring pure entity words)
     trigger_pool = set(non_entity_tokens if downweight_entities else raw_tokens)
     trigger_pool |= {stem_token(t) for t in trigger_pool}
     for triggers, synonyms in CONCEPT_GROUPS:
@@ -211,7 +262,7 @@ def expand_query_terms(
 
 
 class BM25Index:
-    """Pure Python/NumPy Okapi BM25 retriever (k1=1.5, b=0.75) with safe stem & concept-weighted queries."""
+    """Pure Python/NumPy Okapi BM25 retriever (k1=1.5, b=0.75) with fuzzy typo rescue & concept-weighted queries."""
 
     def __init__(self, k1: float = 1.5, b: float = 0.75) -> None:
         self.k1 = k1
@@ -221,25 +272,30 @@ class BM25Index:
         self.doc_lens: np.ndarray = np.array([], dtype=np.float64)
         self.avgdl: float = 0.0
         self.num_docs: int = 0
+        self.vocabulary: set[str] = set()
 
     def fit(self, texts: list[str]) -> None:
         self.doc_freqs = Counter()
         self.term_freqs = []
         lengths: list[int] = []
+        vocab: set[str] = set()
 
         for text in texts:
             tokens = tokenize(text)
             augmented = list(tokens)
             for tok in tokens:
+                vocab.add(tok)
                 st = stem_token(tok)
                 if st != tok:
                     augmented.append(st)
+                    vocab.add(st)
             tf = Counter(augmented)
             self.term_freqs.append(tf)
             lengths.append(len(tokens))
             for term in tf.keys():
                 self.doc_freqs[term] += 1
 
+        self.vocabulary = vocab
         self.num_docs = len(texts)
         self.doc_lens = np.array(lengths, dtype=np.float64) if lengths else np.array([], dtype=np.float64)
         self.avgdl = float(np.mean(self.doc_lens)) if self.num_docs > 0 and np.sum(self.doc_lens) > 0 else 1.0
@@ -252,7 +308,11 @@ class BM25Index:
         if self.num_docs == 0:
             return np.array([], dtype=np.float64), [], {}, set()
 
-        term_weights, core_tokens, expanded_only = expand_query_terms(query, entity_tokens=entity_tokens)
+        term_weights, core_tokens, expanded_only = expand_query_terms(
+            query,
+            entity_tokens=entity_tokens,
+            vocabulary=self.vocabulary,
+        )
         scores = np.zeros(self.num_docs, dtype=np.float64)
         if not term_weights:
             return scores, [], {}, set()
@@ -274,18 +334,21 @@ class BM25Index:
 
 
 class LocalDenseIndex:
-    """Zero-dependency dense semantic index using sublinear TF-IDF + TruncatedSVD (LSA)."""
+    """Zero-dependency dense semantic index blending sublinear Word TF-IDF/LSA + Subword Char N-Gram Cosine."""
 
     def __init__(self, max_components: int = 96) -> None:
         self.max_components = max_components
         self.vectorizer: Optional[TfidfVectorizer] = None
         self.svd: Optional[TruncatedSVD] = None
         self.doc_matrix: Optional[np.ndarray] = None
+        self.char_vectorizer: Optional[TfidfVectorizer] = None
+        self.char_matrix: Optional[np.ndarray] = None
         self.use_svd: bool = False
 
     def fit(self, texts: list[str]) -> None:
         if not texts:
             self.doc_matrix = None
+            self.char_matrix = None
             return
 
         self.vectorizer = TfidfVectorizer(
@@ -309,12 +372,21 @@ class LocalDenseIndex:
             self.doc_matrix = normalize(tfidf.toarray(), norm="l2")
             self.use_svd = False
 
+        # Subword character n-gram index handles morphological variants, compound tokens, and typos cleanly
+        self.char_vectorizer = TfidfVectorizer(
+            analyzer="char_wb",
+            ngram_range=(3, 5),
+            sublinear_tf=True,
+            max_features=12000,
+        )
+        c_mat = self.char_vectorizer.fit_transform(texts)
+        self.char_matrix = normalize(c_mat, norm="l2")
+
     def score(self, query: str, term_weights: Optional[dict[str, float]] = None) -> np.ndarray:
         if self.vectorizer is None or self.doc_matrix is None:
             return np.array([], dtype=np.float64)
 
         if term_weights:
-            # Repeat high-weight topic tokens so dense vector aligns with topic rather than repeated header entities
             weighted_words: list[str] = []
             for tok, w in term_weights.items():
                 if w >= 0.9:
@@ -334,10 +406,20 @@ class LocalDenseIndex:
 
         norm = float(np.linalg.norm(q_vec))
         if norm == 0.0:
-            return np.zeros(self.doc_matrix.shape[0], dtype=np.float64)
-        q_vec = q_vec / norm
-        sims = (self.doc_matrix @ q_vec.T).ravel()
-        return np.clip(sims, 0.0, 1.0)
+            word_sims = np.zeros(self.doc_matrix.shape[0], dtype=np.float64)
+        else:
+            q_vec = q_vec / norm
+            word_sims = np.clip((self.doc_matrix @ q_vec.T).ravel(), 0.0, 1.0)
+
+        if self.char_vectorizer is not None and self.char_matrix is not None:
+            q_char = self.char_vectorizer.transform([effective_query])
+            q_char_norm = normalize(q_char, norm="l2")
+            char_sims = np.clip((self.char_matrix @ q_char_norm.T).toarray().ravel(), 0.0, 1.0)
+            # Only blend mild subword similarity (8%) where word similarity already exists so OOV traps never get false char-ngram inflation
+            has_word_signal = (word_sims > 0.01).astype(np.float64)
+            return np.clip(0.92 * word_sims + 0.08 * char_sims * has_word_signal, 0.0, 1.0)
+
+        return word_sims
 
 
 def _fetch_external_embeddings(
@@ -388,7 +470,7 @@ def _fetch_external_embeddings(
 
 
 class HybridRetriever:
-    """Combines Okapi BM25 + Dense Cosine Vector Similarity using Reciprocal Rank Fusion (RRF)."""
+    """2-Stage Hybrid Retriever: Stage 1 (Okapi BM25 + Word/Char Dense + RRF k=60) + Stage 2 Multi-Signal Reranker."""
 
     def __init__(self, rrf_k: int = 60) -> None:
         self.rrf_k = rrf_k
@@ -409,13 +491,12 @@ class HybridRetriever:
         self._ext_backend_name = None
 
     def _infer_subject_entity_tokens(self, allowed_doc_ids: Optional[set[str]]) -> set[str]:
-        """Identify subject-name tokens from filenames & page-1 title lines of scoped docs (e.g. a resume's owner name)."""
+        """Identify subject-name tokens from filenames of scoped docs (e.g. a resume's owner name)."""
         scoped = [c for c in self.chunks if allowed_doc_ids is None or c.doc_id in allowed_doc_ids]
         if not scoped:
             return set()
         filenames = {c.filename for c in scoped}
         entity_tokens: set[str] = set()
-        # Only infer subject name tokens cleanly from focused/uploaded docs or filenames
         for fname in filenames:
             stem_name = re.sub(r"\.[a-zA-Z0-9]+$", "", fname)
             for tok in re.findall(r"[a-zA-Z]{3,}", stem_name.lower()):
@@ -425,6 +506,69 @@ class HybridRetriever:
                 }:
                     entity_tokens.add(tok)
         return entity_tokens
+
+    def _rerank_candidates(
+        self,
+        candidate_indices: list[int],
+        base_scores: dict[int, float],
+        query: str,
+        core_tokens: list[str],
+        term_weights: dict[str, float],
+        expanded_only: set[str],
+    ) -> list[int]:
+        """Stage-2 multi-signal reranker boosting exact phrase hits, rare identifiers, and section alignment."""
+        if len(candidate_indices) <= 1:
+            return candidate_indices
+
+        q_lower = query.lower()
+        # Extract meaningful contiguous 2-word phrases from query
+        q_words = [w for w in re.findall(r"[a-z0-9_\-\.]+", q_lower) if len(w) > 1 and w not in STOPWORDS]
+        phrases = [f"{q_words[i]} {q_words[i + 1]}" for i in range(len(q_words) - 1)]
+        rare_tokens = {
+            t for t in core_tokens
+            if "_" in t or any(ch.isdigit() for ch in t) or (len(t) <= 4 and t.upper() in query)
+        }
+
+        max_base = max((base_scores[i] for i in candidate_indices), default=1.0) or 1.0
+        reranked: list[tuple[float, int]] = []
+
+        for idx in candidate_indices:
+            chunk = self.chunks[idx]
+            text_lower = chunk.text.lower()
+            first_line = chunk.text.splitlines()[0].lower() if chunk.text else ""
+            c_tokens = set(tokenize(chunk.text))
+            c_all = c_tokens | {stem_token(t) for t in c_tokens}
+
+            norm_base = base_scores[idx] / max_base
+
+            # Signal 1: Exact bigram phrase match
+            phrase_hits = sum(1 for p in phrases if p in text_lower)
+            phrase_bonus = min(0.20, 0.10 * phrase_hits)
+
+            # Signal 2: Rare identifier / error-code / metric exact hit
+            rare_bonus = 0.22 * (len(rare_tokens & c_all) / len(rare_tokens)) if rare_tokens else 0.0
+
+            # Signal 3: Section header alignment (only for substantive chunks >= 90 chars)
+            header_bonus = 0.0
+            if len(chunk.text.strip()) >= 90:
+                head_tokens = set(tokenize(first_line)) | {stem_token(t) for t in tokenize(first_line)}
+                head_weight = sum(w for t, w in term_weights.items() if t in head_tokens)
+                header_bonus = min(0.16, 0.12 * head_weight)
+
+            # Signal 4: Distinct non-entity core concept coverage
+            topic_tokens = [t for t in core_tokens if term_weights.get(t, 0.0) >= 0.5]
+            direct_cov = (
+                sum(1 for t in topic_tokens if t in c_all or stem_token(t) in c_all) / max(1, len(topic_tokens))
+                if topic_tokens
+                else 0.0
+            )
+            syn_cov = 0.08 if (expanded_only & c_all and len(chunk.text.strip()) >= 90) else 0.0
+
+            final_score = (1.35 * norm_base) + phrase_bonus + rare_bonus + header_bonus + (0.18 * direct_cov) + syn_cov
+            reranked.append((final_score, idx))
+
+        reranked.sort(key=lambda x: x[0], reverse=True)
+        return [idx for _, idx in reranked]
 
     def sample_document_chunks(
         self,
@@ -491,7 +635,7 @@ class HybridRetriever:
 
         entity_tokens = self._infer_subject_entity_tokens(allowed_doc_ids)
         bm25_scores, core_tokens, term_weights, expanded_only = self.bm25.score(query, entity_tokens=entity_tokens)
-        embedding_backend = "local-lsa-cosine" if self.local_dense.use_svd else "local-tfidf-cosine"
+        embedding_backend = "local-lsa-char-cosine" if self.local_dense.use_svd else "local-tfidf-char-cosine"
         dense_scores: Optional[np.ndarray] = None
 
         if provider in ("openai", "gemini") and api_key:
@@ -551,7 +695,18 @@ class HybridRetriever:
                     rrf += bm25_weight / (self.rrf_k + b_rank)
                 combined_scores[i] = rrf
 
-        final_order = sorted(allowed_indices, key=lambda i: combined_scores[i], reverse=True)[:top_k]
+        # Stage 1 shortlist -> Stage 2 multi-signal reranker
+        pool_size = max(top_k * 2, 8)
+        stage1_order = sorted(allowed_indices, key=lambda i: combined_scores[i], reverse=True)[:pool_size]
+        reranked_order = self._rerank_candidates(
+            candidate_indices=stage1_order,
+            base_scores=combined_scores,
+            query=query,
+            core_tokens=core_tokens,
+            term_weights=term_weights,
+            expanded_only=expanded_only,
+        )
+        final_order = reranked_order[:top_k]
 
         best_dense = max(float(dense_scores[i]) for i in allowed_indices)
         best_bm25 = max(float(bm25_scores[i]) for i in allowed_indices)
@@ -564,7 +719,6 @@ class HybridRetriever:
         direct_matched = {t for t in q_set if t in top_chunk_all or stem_token(t) in top_chunk_all}
         syn_matched = expanded_only & top_chunk_all
 
-        # Coverage counts direct matches + semantic synonym matches when a concept group fired
         effective_hits = len(direct_matched) + (1 if syn_matched else 0)
         term_coverage = min(1.0, effective_hits / max(1, len(q_set)))
         bm25_norm = min(1.0, best_bm25 / 6.0)
@@ -576,14 +730,16 @@ class HybridRetriever:
         else:
             confidence = 0.45 * best_dense + 0.35 * term_coverage + 0.20 * bm25_norm
 
-        # Guard against LSA/TF-IDF single-token false positives on out-of-scope queries (e.g. matching only "Q4")
-        if embedding_backend.startswith("local-") and len(q_set) >= 3:
-            if not syn_matched:
+        # Guard against single-token or subword false positives on out-of-scope queries
+        if embedding_backend.startswith("local-") and len(q_set) >= 2:
+            if not syn_matched and len(direct_matched) == 0:
+                confidence *= 0.15
+            elif not syn_matched and len(q_set) >= 3:
                 if len(direct_matched) <= 1 and term_coverage < 0.25:
                     confidence *= 0.22
                 elif term_coverage < 0.24:
                     confidence *= (term_coverage / 0.24) ** 1.5
-            elif len(direct_matched) == 0 and len(syn_matched) < 2 and len(q_set) >= 5:
+            elif syn_matched and len(direct_matched) == 0 and len(syn_matched) < 2 and len(q_set) >= 5:
                 confidence *= 0.30
 
         confidence = round(float(np.clip(confidence, 0.0, 1.0)), 4)

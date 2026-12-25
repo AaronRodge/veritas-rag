@@ -238,6 +238,30 @@ def test_resume_natural_language_synonym_qa() -> None:
     ).json()
     assert pizza_resp["abstained"] is True
 
+    # Typo rescue + Yes/No verification (both positive and negative) + Profile/Fit
+    yes_resp = client.post(
+        "/api/query",
+        json={"query": "does aaron know pythn and sql?", "doc_ids": [doc_id], "provider": "local"},
+    ).json()
+    assert yes_resp["intent"] == "yes_no_check"
+    assert yes_resp["answer"].startswith("**Yes**")
+    assert "python" in yes_resp["answer"].lower()
+
+    no_resp = client.post(
+        "/api/query",
+        json={"query": "does aaron know rust?", "doc_ids": [doc_id], "provider": "local"},
+    ).json()
+    assert no_resp["intent"] == "yes_no_check"
+    assert no_resp["answer"].startswith("**No**")
+
+    fit_resp = client.post(
+        "/api/query",
+        json={"query": "is aaron a good fit for an AI Engineer role?", "doc_ids": [doc_id], "provider": "local"},
+    ).json()
+    assert fit_resp["intent"] == "profile_fit"
+    assert "AI Engineer" in fit_resp["answer"]
+    assert "FlyRank" in fit_resp["answer"]
+
     client.delete(f"/api/documents/{doc_id}")
 
 
