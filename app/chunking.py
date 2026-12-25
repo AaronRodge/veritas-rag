@@ -9,10 +9,51 @@ from pypdf import PdfReader
 
 from app.schemas import Chunk
 
+# Matches standalone ALL-CAPS PDF section headings (e.g. EDUCATION, ENGINEERING EXPERIENCE, CORE TECHNICAL SKILLS)
+_PDF_SECTION_HEADER_RE = re.compile(
+    r"^(?:[A-Z][A-Z0-9 &/\-]{2,42})$"
+)
+# Common resume / report section headers that should always start a clean section boundary
+_KNOWN_SECTION_PREFIXES = (
+    "EDUCATION", "EXPERIENCE", "WORK EXPERIENCE", "ENGINEERING EXPERIENCE",
+    "PROFESSIONAL EXPERIENCE", "SKILLS", "TECHNICAL SKILLS", "CORE TECHNICAL SKILLS",
+    "PROJECTS", "SELECTED PROJECTS", "SELECTED ENGINEERING PROJECTS",
+    "CERTIFICATIONS", "CERTIFICATES", "LICENSES", "AWARDS", "HONORS",
+    "SUMMARY", "PROFESSIONAL SUMMARY", "PROFILE", "OBJECTIVE", "ABOUT",
+    "PUBLICATIONS", "LANGUAGES", "VOLUNTEER", "REFERENCES", "INTERESTS",
+    "LEADERSHIP", "ACHIEVEMENTS", "ACCOMPLISHMENTS",
+)
+
+
+def _is_section_header_line(line: str) -> bool:
+    s = line.strip()
+    if not s or len(s) > 52:
+        return False
+    upper = s.upper()
+    if upper in _KNOWN_SECTION_PREFIXES:
+        return True
+    if _PDF_SECTION_HEADER_RE.match(s) and len(s.split()) <= 5 and not re.search(r"[@|]|https?://", s):
+        # Avoid treating a person's name on line 1 as a split boundary unless it's a known section
+        if any(kw in upper for kw in ("EXPERIENCE", "EDUCATION", "SKILL", "PROJECT", "CERTIF", "SUMMARY", "PROFILE", "AWARD", "WORK", "OBJECTIVE", "POLICY", "OVERVIEW", "ARCHITECTURE", "SECURITY", "PRICING")):
+            return True
+    return False
+
 
 def normalize_whitespace(text: str) -> str:
     text = text.replace("\r\n", "\n").replace("\r", "\n")
     text = re.sub(r"[ \t]+", " ", text)
+    # Inject clean double-newline boundaries before standalone PDF section headings
+    lines = text.splitlines()
+    out_lines: list[str] = []
+    for idx, raw_line in enumerate(lines):
+        stripped = raw_line.strip()
+        if idx > 0 and _is_section_header_line(stripped):
+            if out_lines and out_lines[-1] != "":
+                out_lines.append("")
+            out_lines.append(stripped)
+        else:
+            out_lines.append(stripped)
+    text = "\n".join(out_lines)
     text = re.sub(r"\n{3,}", "\n\n", text)
     return text.strip()
 
@@ -31,7 +72,6 @@ def extract_pages_from_text(text: str) -> list[tuple[int, str]]:
     cleaned = normalize_whitespace(text)
     if not cleaned:
         return []
-    # Respect explicit markdown page breaks (`---page---`) or treat as page 1
     parts = [p.strip() for p in re.split(r"\n-{3,}page-{3,}\n", cleaned) if p.strip()]
     return [(i, part) for i, part in enumerate(parts, start=1)]
 
@@ -51,8 +91,10 @@ def _split_recursive(text: str, chunk_size: int, separators: Sequence[str]) -> l
         piece = part.strip()
         if not piece:
             continue
+        # Keep distinct major sections (\n\n starting with a known section header) cleanly separated when current already has content
+        starts_new_section = sep == "\n\n" and _is_section_header_line(piece.splitlines()[0])
         candidate = f"{current}{sep}{piece}" if current else piece
-        if len(candidate) <= chunk_size:
+        if len(candidate) <= chunk_size and not (starts_new_section and len(current) >= 140):
             current = candidate
         else:
             if current:
@@ -74,7 +116,7 @@ def chunk_pages(
     chunk_size: int = 520,
     chunk_overlap: int = 90,
 ) -> list[Chunk]:
-    """Structure-aware recursive chunker preserving headings, paragraphs, sentences & overlap."""
+    """Structure-aware recursive chunker preserving headings, PDF sections, paragraphs & overlap."""
     overlap = min(chunk_overlap, max(0, chunk_size // 2))
     separators = ["\n## ", "\n### ", "\n\n", "\n", ". ", " "]
     chunks: list[Chunk] = []
@@ -90,8 +132,10 @@ def chunk_pages(
             if not seg_clean:
                 continue
 
-            if prev_tail and overlap > 0:
-                # Attach clean word-boundary overlap prefix from prior chunk on the same page
+            first_line = seg_clean.splitlines()[0].strip()
+            starts_clean_section = first_line.startswith("#") or _is_section_header_line(first_line)
+
+            if prev_tail and overlap > 0 and not starts_clean_section:
                 overlap_text = prev_tail[-overlap:].lstrip()
                 space_idx = overlap_text.find(" ")
                 if space_idx > 0 and len(overlap_text) > 30:

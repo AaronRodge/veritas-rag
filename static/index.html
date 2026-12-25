@@ -969,6 +969,36 @@
     </div>
   </div>
 
+  <!-- CONNECT AI BRAIN MODAL -->
+  <div class="modal-backdrop" id="key-modal">
+    <div class="modal" style="max-width:480px;">
+      <div class="modal-head">
+        <h2>Connect AI Brain <span style="color:var(--gold);">(Free Gemini)</span></h2>
+        <button class="btn btn-ghost btn-sm" id="btn-close-key">Close ✕</button>
+      </div>
+      <div class="modal-body">
+        <div style="font-size:13px;color:var(--text-soft);line-height:1.55;">
+          VeritasRAG works instantly in <strong>Smart Local Mode</strong>, or connect a free
+          <a href="https://aistudio.google.com/apikey" target="_blank" style="color:var(--gold);">Google Gemini API key ↗</a>
+          (or OpenAI key) for full conversational reasoning on any question.
+        </div>
+        <div class="field">
+          <div class="ctrl-label"><span>Paste Gemini (AIza...) or OpenAI (sk-...) Key</span><strong id="modal-key-status">Session Only</strong></div>
+          <input type="password" id="modal-key-input" placeholder="AIzaSy... or sk-..." autocomplete="off" />
+        </div>
+        <div id="modal-key-feedback" style="font-size:12px;display:none;padding:8px 10px;border-radius:8px;"></div>
+        <div style="display:flex;gap:8px;justify-content:flex-end;">
+          <button class="btn btn-ghost btn-sm" id="btn-clear-key">Use Local Mode</button>
+          <button class="btn btn-primary" id="btn-verify-connect">Test &amp; Connect AI Brain</button>
+        </div>
+        <div class="helper-hint" style="border-top:1px solid var(--border);padding-top:10px;">
+          🔒 Kept strictly in your browser session memory (never saved on any server).
+          Want Gemini enabled permanently for interviewers? Add <code>GEMINI_API_KEY</code> in your Vercel Project Environment Variables.
+        </div>
+      </div>
+    </div>
+  </div>
+
   <!-- ACCURACY BENCHMARK MODAL -->
   <div class="modal-backdrop" id="eval-modal">
     <div class="modal">
@@ -1063,13 +1093,77 @@
       el("provider-status-label").textContent = "Smart Local";
     }
 
+    const keyModal = el("key-modal");
     el("brain-pill").onclick = () => {
-      const drawer = el("eng-drawer");
-      drawer.open = true;
-      el("api-key-input").focus();
+      el("modal-key-input").value = el("api-key-input").value;
+      el("modal-key-feedback").style.display = "none";
+      keyModal.classList.add("open");
+      el("modal-key-input").focus();
     };
+    el("btn-close-key").onclick = () => keyModal.classList.remove("open");
+    keyModal.onclick = (e) => { if (e.target === keyModal) keyModal.classList.remove("open"); };
+
+    el("btn-clear-key").onclick = () => {
+      sessionStorage.removeItem("veritas_byok_key");
+      el("api-key-input").value = "";
+      el("modal-key-input").value = "";
+      el("provider-select").value = "auto";
+      updateBrainIndicator();
+      keyModal.classList.remove("open");
+      appendSystemNote("Switched back to Smart Local Engine (zero-key mode).");
+    };
+
+    el("btn-verify-connect").onclick = async () => {
+      const k = el("modal-key-input").value.trim();
+      const fb = el("modal-key-feedback");
+      if (!k) {
+        fb.style.display = "block";
+        fb.style.cssText = "display:block;font-size:12px;padding:8px 10px;border-radius:8px;background:var(--amber-dim);color:#fde68a;";
+        fb.textContent = "Paste your Gemini (AIza...) or OpenAI (sk-...) key first.";
+        return;
+      }
+      const btn = el("btn-verify-connect");
+      btn.disabled = true;
+      btn.textContent = "Testing key...";
+      try {
+        const res = await fetch("/api/verify-key", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ api_key: k, provider: "auto" }),
+        });
+        const data = await res.json();
+        if (!res.ok) {
+          fb.style.cssText = "display:block;font-size:12px;padding:8px 10px;border-radius:8px;background:rgba(239,68,68,0.14);color:#fca5a5;";
+          fb.textContent = data.detail || "API key verification failed.";
+          return;
+        }
+        sessionStorage.setItem("veritas_byok_key", k);
+        el("api-key-input").value = k;
+        el("provider-select").value = "auto";
+        updateBrainIndicator();
+        keyModal.classList.remove("open");
+        appendSystemNote(`Connected live AI Brain (${data.model})! Every question now runs with full LLM reasoning + citations.`);
+      } catch (err) {
+        fb.style.cssText = "display:block;font-size:12px;padding:8px 10px;border-radius:8px;background:rgba(239,68,68,0.14);color:#fca5a5;";
+        fb.textContent = "Network error while checking key. Try again.";
+      } finally {
+        btn.disabled = false;
+        btn.textContent = "Test & Connect AI Brain";
+      }
+    };
+
     el("provider-select").onchange = updateBrainIndicator;
-    el("api-key-input").oninput = updateBrainIndicator;
+    el("api-key-input").oninput = () => {
+      const val = el("api-key-input").value.trim();
+      if (val) sessionStorage.setItem("veritas_byok_key", val);
+      else sessionStorage.removeItem("veritas_byok_key");
+      updateBrainIndicator();
+    };
+    // Restore session-only key on refresh within same browser tab
+    const savedSessionKey = sessionStorage.getItem("veritas_byok_key");
+    if (savedSessionKey) {
+      el("api-key-input").value = savedSessionKey;
+    }
 
     function renderDocList() {
       const docs = currentDocs;
@@ -1098,7 +1192,9 @@
         return;
       }
 
-      el("doc-list").innerHTML = docs.map(d => {
+      // Sort uploaded files to the top so user's own PDFs are always immediately visible
+      const sortedDocs = [...docs].sort((a, b) => (a.source_type === "upload" ? -1 : 1) - (b.source_type === "upload" ? -1 : 1));
+      el("doc-list").innerHTML = sortedDocs.map(d => {
         const isFocused = d.doc_id === focusedDocId;
         return `
           <div class="doc-item ${isFocused ? "focused" : ""}" onclick="toggleFocusDoc('${d.doc_id}')">

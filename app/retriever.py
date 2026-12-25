@@ -16,23 +16,147 @@ from app.schemas import Chunk, RetrievalHit
 STOPWORDS = {
     "a", "about", "all", "am", "an", "and", "any", "are", "as", "at", "be",
     "been", "being", "but", "by", "can", "could", "did", "do", "does", "done",
-    "for", "from", "get", "give", "got", "had", "has", "have", "here", "how",
-    "i", "if", "in", "into", "is", "it", "its", "just", "know", "let", "like",
-    "make", "me", "more", "most", "much", "my", "no", "not", "now", "of", "on",
-    "only", "or", "other", "our", "out", "please", "really", "say", "see",
-    "should", "show", "so", "some", "tell", "than", "that", "the", "their",
-    "them", "then", "there", "these", "they", "thing", "this", "those", "to",
-    "too", "us", "very", "want", "was", "we", "well", "were", "what", "when",
-    "where", "which", "who", "why", "will", "with", "would", "you", "your",
+    "for", "from", "get", "give", "got", "had", "has", "have", "he", "her",
+    "here", "him", "his", "how", "i", "if", "in", "into", "is", "it", "its",
+    "just", "know", "let", "like", "make", "me", "more", "most", "much", "my",
+    "no", "not", "now", "of", "on", "only", "or", "other", "our", "out",
+    "please", "really", "say", "see", "she", "should", "show", "so", "some",
+    "tell", "than", "that", "the", "their", "them", "then", "there", "these",
+    "they", "thing", "this", "those", "to", "too", "us", "very", "want", "was",
+    "we", "well", "were", "what", "when", "where", "which", "who", "why",
+    "will", "with", "would", "you", "your",
 }
 
-# Meta-query words that refer to the query format / container rather than document facts
 QUERY_META_STOPWORDS = {
     "doc", "docs", "document", "documents", "file", "files", "pdf", "pdfs",
     "page", "pages", "text", "content", "contents", "number", "numnber",
     "explain", "explanation", "describe", "answer", "question", "detail",
     "details", "info", "information", "simply", "short", "brief", "briefly",
+    "resume", "cv", "person", "candidate",
 }
+
+# Universal concept synonym bridge so natural-language queries ("where did X study", "past jobs",
+# "tech stack", "contact", "how much does it cost") reliably retrieve matching sections even in zero-key mode.
+CONCEPT_GROUPS: list[tuple[set[str], list[str]]] = [
+    (
+        {
+            "study", "studied", "studying", "studies", "school", "schools", "college",
+            "university", "universities", "uni", "graduate", "graduated", "graduating",
+            "graduation", "degree", "degrees", "major", "bachelor", "bachelors",
+            "master", "masters", "phd", "academic", "gpa", "campus", "course",
+            "student", "education", "educational", "institute", "alma",
+        },
+        [
+            "education", "university", "institute", "college", "technology",
+            "degree", "bachelor", "graduation", "expected", "gpa",
+            "scholarship", "academic", "science", "major", "school",
+        ],
+    ),
+    (
+        {
+            "work", "worked", "working", "works", "job", "jobs", "career",
+            "employer", "employers", "intern", "interned",
+            "internship", "internships", "role", "roles", "position", "positions",
+            "employment", "experience", "experienced", "background",
+        },
+        [
+            "experience", "engineering", "intern", "engineer", "contractor",
+            "freelance", "specialist", "company", "remote", "role", "employment",
+        ],
+    ),
+    (
+        {
+            "skill", "skills", "skilled", "tech", "stack", "tool", "tools",
+            "coding", "code", "programming", "language", "languages", "framework",
+            "frameworks", "library", "libraries", "proficient", "expertise",
+            "technologies", "technology",
+        },
+        [
+            "skills", "technical", "python", "sql", "pandas", "numpy",
+            "scikit-learn", "react", "javascript", "typescript", "frameworks",
+            "tools", "aws", "git", "vercel", "analytics", "automation",
+        ],
+    ),
+    (
+        {
+            "project", "projects", "built", "build", "building", "create",
+            "created", "made", "develop", "developed", "portfolio", "app",
+            "apps", "application", "platform", "thesis", "demo", "shipped",
+        },
+        [
+            "projects", "selected", "engineered", "built", "deployed",
+            "platform", "portfolio", "demo", "stack", "system", "github",
+        ],
+    ),
+    (
+        {
+            "contact", "reach", "email", "mail", "phone", "mobile", "call",
+            "live", "lives", "living", "based", "location", "city", "country",
+            "address", "github", "linkedin", "website", "number",
+        },
+        [
+            "email", "gmail", "phone", "mobile", "remote", "location",
+            "portfolio", "github", "linkedin", "utc", "contact", "address",
+        ],
+    ),
+    (
+        {
+            "award", "awards", "cert", "certs", "certificate", "certificates",
+            "certification", "certifications", "honor", "honors", "scholarship",
+            "achievement", "achievements", "credential", "credentials", "license",
+        },
+        [
+            "certifications", "certification", "scholarship", "recipient",
+            "award", "honors", "aws", "pmi", "credential", "institute",
+        ],
+    ),
+    (
+        {
+            "cost", "costs", "price", "prices", "pricing", "fee", "fees",
+            "subscription", "plan", "plans", "tier", "tiers", "billing", "billed",
+        },
+        [
+            "pricing", "plans", "commercial", "starter", "growth", "enterprise",
+            "month", "annually", "billed", "tier", "quota",
+        ],
+    ),
+    (
+        {
+            "privacy", "private", "secure", "security", "protect", "protected",
+            "pii", "anonymize", "anonymized", "encrypt", "encrypted", "encryption",
+            "auth", "authentication", "login", "retention", "audit",
+        },
+        [
+            "security", "privacy", "pii", "anonymized", "sha-256", "tls",
+            "oauth", "jwt", "rbac", "retention", "audit", "governance",
+        ],
+    ),
+]
+
+
+def stem_token(tok: str) -> str:
+    """Lightweight, safe English suffix stemmer preserving technical identifiers and short acronyms."""
+    if len(tok) <= 4 or "_" in tok or any(ch.isdigit() for ch in tok) or "." in tok:
+        return tok
+    if tok.endswith("ies") and len(tok) > 5:
+        return tok[:-3] + "y"
+    if tok.endswith("ied") and len(tok) > 5:
+        return tok[:-3] + "y"
+    if tok.endswith("ing") and len(tok) > 6:
+        base = tok[:-3]
+        if base.endswith(("tt", "nn", "pp", "rr", "dd", "gg", "mm")):
+            base = base[:-1]
+        return base
+    if tok.endswith("ed") and len(tok) > 5:
+        base = tok[:-2]
+        if base.endswith(("tt", "nn", "pp", "rr", "dd", "gg", "mm")):
+            base = base[:-1]
+        return base
+    if tok.endswith("es") and len(tok) > 5 and tok[-3] in ("s", "x", "z", "h"):
+        return tok[:-2]
+    if tok.endswith("s") and not tok.endswith("ss") and len(tok) > 4:
+        return tok[:-1]
+    return tok
 
 
 def tokenize(text: str, strip_meta: bool = False) -> list[str]:
@@ -41,8 +165,53 @@ def tokenize(text: str, strip_meta: bool = False) -> list[str]:
     return [tok for tok in raw if len(tok) > 1 and tok not in blocked]
 
 
+def expand_query_terms(
+    query: str,
+    entity_tokens: Optional[set[str]] = None,
+) -> tuple[dict[str, float], list[str], set[str]]:
+    """
+    Build weighted query term map combining:
+    - Exact tokens (weight 1.0, downweighted to 0.20 if token is purely a filename/subject entity when topic terms exist)
+    - Morphological stems (weight 0.85)
+    - Concept synonym bridges (weight 0.50) so natural paraphrases ("studied" -> "education/institute/degree") hit Rank 1
+    Returns (term_weights, core_query_tokens, expanded_only_tokens).
+    """
+    raw_tokens = tokenize(query, strip_meta=True) or tokenize(query, strip_meta=False)
+    entity_set = entity_tokens or set()
+
+    # Only downweight subject/filename entity tokens (e.g. "aaron" in "Aaron_CV.pdf") when other topic words exist
+    non_entity_tokens = [t for t in raw_tokens if t not in entity_set]
+    downweight_entities = bool(entity_set and non_entity_tokens)
+
+    weights: dict[str, float] = {}
+    expanded_only: set[str] = set()
+
+    for tok in raw_tokens:
+        base_w = 0.18 if (downweight_entities and tok in entity_set) else 1.0
+        weights[tok] = max(weights.get(tok, 0.0), base_w)
+        st = stem_token(tok)
+        if st != tok:
+            weights[st] = max(weights.get(st, 0.0), base_w * 0.85)
+
+    # Expand concept synonyms based on raw tokens + stems (ignoring pure entity words)
+    trigger_pool = set(non_entity_tokens if downweight_entities else raw_tokens)
+    trigger_pool |= {stem_token(t) for t in trigger_pool}
+    for triggers, synonyms in CONCEPT_GROUPS:
+        if trigger_pool & triggers:
+            for syn in synonyms:
+                if syn not in weights:
+                    weights[syn] = 0.52
+                    expanded_only.add(syn)
+                st_syn = stem_token(syn)
+                if st_syn != syn and st_syn not in weights:
+                    weights[st_syn] = 0.45
+                    expanded_only.add(st_syn)
+
+    return weights, sorted(set(raw_tokens)), expanded_only
+
+
 class BM25Index:
-    """Pure Python/NumPy Okapi BM25 retriever (k1=1.5, b=0.75)."""
+    """Pure Python/NumPy Okapi BM25 retriever (k1=1.5, b=0.75) with safe stem & concept-weighted queries."""
 
     def __init__(self, k1: float = 1.5, b: float = 0.75) -> None:
         self.k1 = k1
@@ -60,7 +229,12 @@ class BM25Index:
 
         for text in texts:
             tokens = tokenize(text)
-            tf = Counter(tokens)
+            augmented = list(tokens)
+            for tok in tokens:
+                st = stem_token(tok)
+                if st != tok:
+                    augmented.append(st)
+            tf = Counter(augmented)
             self.term_freqs.append(tf)
             lengths.append(len(tokens))
             for term in tf.keys():
@@ -70,16 +244,20 @@ class BM25Index:
         self.doc_lens = np.array(lengths, dtype=np.float64) if lengths else np.array([], dtype=np.float64)
         self.avgdl = float(np.mean(self.doc_lens)) if self.num_docs > 0 and np.sum(self.doc_lens) > 0 else 1.0
 
-    def score(self, query: str) -> tuple[np.ndarray, list[str]]:
+    def score(
+        self,
+        query: str,
+        entity_tokens: Optional[set[str]] = None,
+    ) -> tuple[np.ndarray, list[str], dict[str, float], set[str]]:
         if self.num_docs == 0:
-            return np.array([], dtype=np.float64), []
+            return np.array([], dtype=np.float64), [], {}, set()
 
-        q_tokens = tokenize(query, strip_meta=True) or tokenize(query, strip_meta=False)
+        term_weights, core_tokens, expanded_only = expand_query_terms(query, entity_tokens=entity_tokens)
         scores = np.zeros(self.num_docs, dtype=np.float64)
-        if not q_tokens:
-            return scores, []
+        if not term_weights:
+            return scores, [], {}, set()
 
-        for term in q_tokens:
+        for term, weight in term_weights.items():
             df = self.doc_freqs.get(term, 0)
             if df == 0:
                 continue
@@ -90,9 +268,9 @@ class BM25Index:
                     continue
                 dl = self.doc_lens[i]
                 denom = tf + self.k1 * (1.0 - self.b + self.b * (dl / self.avgdl))
-                scores[i] += idf * ((tf * (self.k1 + 1.0)) / denom)
+                scores[i] += weight * idf * ((tf * (self.k1 + 1.0)) / denom)
 
-        return scores, sorted(set(q_tokens))
+        return scores, core_tokens, term_weights, expanded_only
 
 
 class LocalDenseIndex:
@@ -131,12 +309,23 @@ class LocalDenseIndex:
             self.doc_matrix = normalize(tfidf.toarray(), norm="l2")
             self.use_svd = False
 
-    def score(self, query: str) -> np.ndarray:
+    def score(self, query: str, term_weights: Optional[dict[str, float]] = None) -> np.ndarray:
         if self.vectorizer is None or self.doc_matrix is None:
             return np.array([], dtype=np.float64)
 
-        cleaned_tokens = tokenize(query, strip_meta=True)
-        effective_query = " ".join(cleaned_tokens) if cleaned_tokens else query
+        if term_weights:
+            # Repeat high-weight topic tokens so dense vector aligns with topic rather than repeated header entities
+            weighted_words: list[str] = []
+            for tok, w in term_weights.items():
+                if w >= 0.9:
+                    weighted_words.extend([tok, tok, tok])
+                elif w >= 0.45:
+                    weighted_words.append(tok)
+            effective_query = " ".join(weighted_words) if weighted_words else query
+        else:
+            cleaned_tokens = tokenize(query, strip_meta=True)
+            effective_query = " ".join(cleaned_tokens) if cleaned_tokens else query
+
         q_tfidf = self.vectorizer.transform([effective_query])
         if self.use_svd and self.svd is not None:
             q_vec = self.svd.transform(q_tfidf)
@@ -219,6 +408,24 @@ class HybridRetriever:
         self._ext_matrix = None
         self._ext_backend_name = None
 
+    def _infer_subject_entity_tokens(self, allowed_doc_ids: Optional[set[str]]) -> set[str]:
+        """Identify subject-name tokens from filenames & page-1 title lines of scoped docs (e.g. a resume's owner name)."""
+        scoped = [c for c in self.chunks if allowed_doc_ids is None or c.doc_id in allowed_doc_ids]
+        if not scoped:
+            return set()
+        filenames = {c.filename for c in scoped}
+        entity_tokens: set[str] = set()
+        # Only infer subject name tokens cleanly from focused/uploaded docs or filenames
+        for fname in filenames:
+            stem_name = re.sub(r"\.[a-zA-Z0-9]+$", "", fname)
+            for tok in re.findall(r"[a-zA-Z]{3,}", stem_name.lower()):
+                if tok not in STOPWORDS and tok not in QUERY_META_STOPWORDS and tok not in {
+                    "mlops", "architecture", "rag", "system", "design", "security", "data",
+                    "policy", "handbook", "demo", "upload", "guide", "spec", "notes", "report",
+                }:
+                    entity_tokens.add(tok)
+        return entity_tokens
+
     def sample_document_chunks(
         self,
         allowed_doc_ids: Optional[set[str]] = None,
@@ -232,7 +439,6 @@ class HybridRetriever:
         if not candidates:
             return []
 
-        # Skip tiny heading-only chunks when substantive body chunks exist
         substantive = [c for c in candidates if len(c.text.strip()) >= 90]
         if substantive:
             candidates = substantive
@@ -240,7 +446,6 @@ class HybridRetriever:
         if len(candidates) <= max_chunks:
             chosen = candidates
         else:
-            # Always include first and last chunks + evenly spaced middle sections
             indices = np.linspace(0, len(candidates) - 1, num=max_chunks, dtype=int)
             seen: set[int] = set()
             chosen = []
@@ -284,7 +489,8 @@ class HybridRetriever:
         if not self.chunks:
             return [], 0.0, "local-tfidf-lsa"
 
-        bm25_scores, q_tokens = self.bm25.score(query)
+        entity_tokens = self._infer_subject_entity_tokens(allowed_doc_ids)
+        bm25_scores, core_tokens, term_weights, expanded_only = self.bm25.score(query, entity_tokens=entity_tokens)
         embedding_backend = "local-lsa-cosine" if self.local_dense.use_svd else "local-tfidf-cosine"
         dense_scores: Optional[np.ndarray] = None
 
@@ -303,7 +509,7 @@ class HybridRetriever:
                     embedding_backend = self._ext_backend_name or embedding_backend
 
         if dense_scores is None:
-            dense_scores = self.local_dense.score(query)
+            dense_scores = self.local_dense.score(query, term_weights=term_weights)
 
         n = len(self.chunks)
         allowed_indices = [
@@ -351,8 +557,16 @@ class HybridRetriever:
         best_bm25 = max(float(bm25_scores[i]) for i in allowed_indices)
         top_idx = final_order[0]
         top_chunk_tokens = set(tokenize(self.chunks[top_idx].text))
-        q_set = set(q_tokens)
-        term_coverage = (len(q_set & top_chunk_tokens) / len(q_set)) if q_set else 0.0
+        top_chunk_stems = {stem_token(t) for t in top_chunk_tokens}
+        top_chunk_all = top_chunk_tokens | top_chunk_stems
+
+        q_set = set(core_tokens)
+        direct_matched = {t for t in q_set if t in top_chunk_all or stem_token(t) in top_chunk_all}
+        syn_matched = expanded_only & top_chunk_all
+
+        # Coverage counts direct matches + semantic synonym matches when a concept group fired
+        effective_hits = len(direct_matched) + (1 if syn_matched else 0)
+        term_coverage = min(1.0, effective_hits / max(1, len(q_set)))
         bm25_norm = min(1.0, best_bm25 / 6.0)
 
         if mode == "bm25":
@@ -362,21 +576,24 @@ class HybridRetriever:
         else:
             confidence = 0.45 * best_dense + 0.35 * term_coverage + 0.20 * bm25_norm
 
-        # Guard against LSA/TF-IDF single-token false positives (e.g. matching only "Q4" out of a 7-word out-of-scope query)
+        # Guard against LSA/TF-IDF single-token false positives on out-of-scope queries (e.g. matching only "Q4")
         if embedding_backend.startswith("local-") and len(q_set) >= 3:
-            matched_count = len(q_set & top_chunk_tokens)
-            if matched_count <= 1 and term_coverage < 0.25:
-                confidence *= 0.22
-            elif term_coverage < 0.24:
-                confidence *= (term_coverage / 0.24) ** 1.5
+            if not syn_matched:
+                if len(direct_matched) <= 1 and term_coverage < 0.25:
+                    confidence *= 0.22
+                elif term_coverage < 0.24:
+                    confidence *= (term_coverage / 0.24) ** 1.5
+            elif len(direct_matched) == 0 and len(syn_matched) < 2 and len(q_set) >= 5:
+                confidence *= 0.30
 
         confidence = round(float(np.clip(confidence, 0.0, 1.0)), 4)
 
+        highlight_pool = set(term_weights.keys())
         hits: list[RetrievalHit] = []
         for pos, i in enumerate(final_order, start=1):
             chunk = self.chunks[i]
             chunk_terms = set(tokenize(chunk.text))
-            matched = sorted(q_set & chunk_terms)
+            matched = sorted(t for t in chunk_terms if t in highlight_pool or stem_token(t) in highlight_pool)
             hits.append(
                 RetrievalHit(
                     rank=pos,

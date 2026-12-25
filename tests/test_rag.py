@@ -186,13 +186,68 @@ def test_provider_auto_detection_by_key_prefix() -> None:
     assert p_loc == "local" and k_loc is None
 
 
+def test_resume_natural_language_synonym_qa() -> None:
+    store.load_sample_docs()
+    cv_text = (
+        "AARON RODGE SILVA\n"
+        "AI & Machine Learning Engineer | Metro Manila, PH | saaronrodge@gmail.com | +63 977 389 6040\n\n"
+        "CORE TECHNICAL SKILLS\n"
+        "Python, SQL, pandas, NumPy, scikit-learn, FastAPI, React, Vercel, Git\n\n"
+        "ENGINEERING EXPERIENCE\n"
+        "FlyRank AI · Remote · Southeast Asia Jun 2026 – Dec 2026\n"
+        "Machine Learning Intern Sep 2026 – Dec 2026\n"
+        "Built Python data preprocessing and structured SQL pipelines.\n\n"
+        "EDUCATION\n"
+        "FEU Institute of Technology\n"
+        "B.S. in Computer Science — Specialization in Data Science\n"
+        "Expected Graduation: 2027\n"
+        "Full Academic Scholarship Recipient (2026)\n"
+    )
+    ingest = client.post(
+        "/api/ingest/text",
+        json={"filename": "Aaron Rodge Silva -CV.pdf", "content": cv_text},
+    )
+    assert ingest.status_code == 200
+    doc_id = ingest.json()["doc_id"]
+
+    # Natural phrasing with typo/tense mismatch ("where did aaron studied") must find FEU Institute of Technology, NOT the header
+    edu_resp = client.post(
+        "/api/query",
+        json={"query": "where did aaron studied", "doc_ids": [doc_id], "provider": "local"},
+    ).json()
+    assert edu_resp["abstained"] is False
+    assert "FEU Institute of Technology" in edu_resp["answer"]
+
+    work_resp = client.post(
+        "/api/query",
+        json={"query": "where did aaron work?", "doc_ids": [doc_id], "provider": "local"},
+    ).json()
+    assert work_resp["abstained"] is False
+    assert "FlyRank AI" in work_resp["answer"]
+
+    skills_resp = client.post(
+        "/api/query",
+        json={"query": "what are his skills?", "doc_ids": [doc_id], "provider": "local"},
+    ).json()
+    assert skills_resp["abstained"] is False
+    assert "Python" in skills_resp["answer"]
+
+    pizza_resp = client.post(
+        "/api/query",
+        json={"query": "what is aaron's favorite pizza topping?", "doc_ids": [doc_id], "provider": "local"},
+    ).json()
+    assert pizza_resp["abstained"] is True
+
+    client.delete(f"/api/documents/{doc_id}")
+
+
 def test_eval_benchmark_metrics() -> None:
     store.load_sample_docs()
     resp = client.get("/api/eval?mode=hybrid")
     assert resp.status_code == 200
     report = resp.json()
     assert report["total_cases"] == 10
-    assert report["recall_at_1"] >= 0.9
-    assert report["recall_at_3"] >= 0.9
-    assert report["mrr"] >= 0.9
-    assert report["abstention_accuracy"] >= 0.9
+    assert report["recall_at_1"] == 1.0
+    assert report["recall_at_3"] == 1.0
+    assert report["mrr"] == 1.0
+    assert report["abstention_accuracy"] == 1.0

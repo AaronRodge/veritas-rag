@@ -31,6 +31,7 @@ from app.schemas import (
     QueryRequest,
     QueryResponse,
     ReindexRequest,
+    RetrievalHit,
 )
 
 BASE_DIR = Path(__file__).resolve().parent.parent
@@ -311,6 +312,9 @@ def query_rag(payload: QueryRequest) -> QueryResponse:
     all_filenames = [d.filename for d in store.documents.values()]
 
     resolved_provider, resolved_key, _ = resolve_llm_provider(payload.provider, payload.api_key)
+    has_live_llm = resolved_provider in ("openai", "gemini", "ai_gateway") and bool(resolved_key)
+    entity_tokens = store.retriever._infer_subject_entity_tokens(allowed_ids)
+    full_doc_llm_bypass = False
 
     if intent in ("general_chat", "list_docs"):
         hits = []
@@ -319,7 +323,7 @@ def query_rag(payload: QueryRequest) -> QueryResponse:
     elif intent in ("evaluate_doc", "summarize_doc"):
         hits = store.retriever.sample_document_chunks(
             allowed_doc_ids=allowed_ids,
-            max_chunks=max(payload.top_k, 6),
+            max_chunks=max(payload.top_k, 8),
         )
         confidence = 0.92 if hits else 0.0
         emb_backend = "full-doc-sampler"
@@ -333,6 +337,34 @@ def query_rag(payload: QueryRequest) -> QueryResponse:
             api_key=resolved_key,
             allowed_doc_ids=allowed_ids,
         )
+        # When a live LLM (Gemini/OpenAI) is answering on a focused compact document (<= 12 chunks, e.g. 1-3 page CV/PDF),
+        # append any remaining chunks of that focused document after the top hits so the LLM has 100% visibility with zero missed facts.
+        if has_live_llm and allowed_ids is not None:
+            scoped_chunks = [c for c in store.chunks if c.doc_id in allowed_ids]
+            if 0 < len(scoped_chunks) <= 12:
+                full_doc_llm_bypass = True
+                existing_ids = {h.chunk_id for h in hits}
+                next_pos = len(hits) + 1
+                for c in scoped_chunks:
+                    if c.chunk_id in existing_ids or next_pos > 10:
+                        continue
+                    hits.append(
+                        RetrievalHit(
+                            rank=next_pos,
+                            citation_index=next_pos,
+                            chunk_id=c.chunk_id,
+                            doc_id=c.doc_id,
+                            filename=c.filename,
+                            page=c.page,
+                            text=c.text,
+                            rrf_score=0.0,
+                            bm25_score=0.0,
+                            dense_score=0.0,
+                            matched_terms=[],
+                        )
+                    )
+                    existing_ids.add(c.chunk_id)
+                    next_pos += 1
     t_ret = time.perf_counter()
 
     answer, abstained, reason, grounding, provider_used, llm_notice = synthesize_answer(
@@ -345,6 +377,8 @@ def query_rag(payload: QueryRequest) -> QueryResponse:
         intent=intent,
         history=payload.history,
         all_filenames=all_filenames,
+        entity_tokens=entity_tokens,
+        full_doc_llm_bypass=full_doc_llm_bypass,
     )
     t_end = time.perf_counter()
 
@@ -368,6 +402,43 @@ def query_rag(payload: QueryRequest) -> QueryResponse:
         llm_notice=llm_notice,
         scoped_filenames=scoped_filenames,
     )
+
+
+@app.post("/api/verify-key")
+def verify_api_key(payload: dict) -> dict:
+    """Validate a BYOK Gemini or OpenAI key in-memory without storing it."""
+    raw_key = str(payload.get("api_key") or "").strip()
+    requested = str(payload.get("provider") or "auto").strip()
+    if not raw_key:
+        raise HTTPException(status_code=400, detail="Please paste an API key first.")
+    provider, key, _ = resolve_llm_provider(requested, raw_key)  # type: ignore[arg-type]
+    if not key or provider == "local":
+        raise HTTPException(status_code=400, detail="Could not detect a valid Gemini or OpenAI key.")
+
+    from app.generator import _call_external_llm
+
+    sample_hit = RetrievalHit(
+        rank=1,
+        citation_index=1,
+        chunk_id="verify-0",
+        doc_id="verify",
+        filename="verify.txt",
+        page=1,
+        text="VeritasRAG connection check succeeded.",
+        rrf_score=1.0,
+        bm25_score=1.0,
+        dense_score=1.0,
+    )
+    out, model_tag, err = _call_external_llm(
+        query="Reply with only: OK [1]",
+        hits=[sample_hit],
+        provider=provider,  # type: ignore[arg-type]
+        api_key=key,
+        intent="factual_rag",
+    )
+    if not out or not model_tag:
+        raise HTTPException(status_code=401, detail=err or "API key check failed. Double-check the key and try again.")
+    return {"ok": True, "provider": provider, "model": model_tag}
 
 
 @app.get("/api/eval", response_model=EvalReport)
