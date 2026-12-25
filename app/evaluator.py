@@ -37,7 +37,7 @@ def run_benchmark(
             top_k=5,
             mode=mode,
         )
-        _, abstained, _, grounding, _ = synthesize_answer(
+        _, abstained, _, grounding, _, _ = synthesize_answer(
             query=case["question"],
             hits=hits,
             confidence=confidence,

@@ -43,7 +43,6 @@
       -webkit-font-smoothing: antialiased;
     }
 
-    /* App Shell */
     .app-shell {
       display: flex;
       flex-direction: column;
@@ -84,14 +83,43 @@
       border-left: 1px solid var(--border-strong);
       padding-left: 12px;
     }
-    @media (max-width: 720px) { .brand-sub { display: none; } }
+    @media (max-width: 780px) { .brand-sub { display: none; } }
 
     .topbar-actions {
       display: flex;
       align-items: center;
-      gap: 10px;
+      gap: 9px;
       flex-wrap: wrap;
     }
+
+    .brain-pill {
+      font-family: var(--mono);
+      font-size: 11px;
+      font-weight: 600;
+      padding: 6px 11px;
+      border-radius: 999px;
+      border: 1px solid var(--border-strong);
+      background: var(--surface-2);
+      color: var(--text-soft);
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      cursor: pointer;
+      transition: all 0.16s ease;
+    }
+    .brain-pill:hover { border-color: var(--gold); color: var(--paper); }
+    .brain-pill.ai-live {
+      background: var(--green-dim);
+      border-color: rgba(34, 197, 94, 0.42);
+      color: #86efac;
+    }
+    .brain-dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: var(--gold);
+    }
+    .brain-pill.ai-live .brain-dot { background: var(--green); box-shadow: 0 0 8px var(--green); }
 
     .btn {
       font-family: var(--sans);
@@ -129,7 +157,7 @@
     .main-grid {
       flex: 1;
       display: grid;
-      grid-template-columns: 280px minmax(0, 1fr);
+      grid-template-columns: 290px minmax(0, 1fr);
       max-width: 1380px;
       width: 100%;
       margin: 0 auto;
@@ -178,7 +206,6 @@
       border-radius: 999px;
     }
 
-    /* Upload Dropzone */
     .dropzone {
       border: 1.5px dashed var(--border-strong);
       border-radius: 11px;
@@ -197,12 +224,25 @@
     .dropzone-title { font-size: 13px; font-weight: 600; color: var(--paper); }
     .dropzone-sub { font-size: 11.5px; color: var(--muted); margin-top: 2px; }
 
-    /* File List */
+    .scope-bar {
+      display: none;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+      background: rgba(96, 144, 255, 0.08);
+      border: 1px solid rgba(96, 144, 255, 0.28);
+      border-radius: 9px;
+      padding: 7px 10px;
+      font-size: 11.5px;
+      color: #bfdbfe;
+    }
+    .scope-bar.visible { display: flex; }
+
     .doc-list {
       display: flex;
       flex-direction: column;
       gap: 7px;
-      max-height: 250px;
+      max-height: 260px;
       overflow-y: auto;
     }
     .doc-item {
@@ -214,10 +254,15 @@
       align-items: center;
       justify-content: space-between;
       gap: 8px;
-      transition: border-color 0.15s;
+      transition: border-color 0.15s, background 0.15s;
+      cursor: pointer;
     }
     .doc-item:hover { border-color: var(--border-strong); }
-    .doc-info { min-width: 0; }
+    .doc-item.focused {
+      border-color: var(--gold);
+      background: rgba(200, 169, 107, 0.1);
+    }
+    .doc-info { min-width: 0; flex: 1; }
     .doc-name {
       font-size: 12.5px;
       font-weight: 600;
@@ -244,6 +289,7 @@
     }
     .tag-sample { background: var(--gold-dim); color: var(--gold); }
     .tag-upload { background: var(--blue-dim); color: var(--blue); }
+    .tag-focus { background: var(--green-dim); color: #86efac; }
     .btn-x {
       background: transparent;
       border: none;
@@ -255,7 +301,6 @@
     }
     .btn-x:hover { color: var(--red); background: rgba(239,68,68,0.12); }
 
-    /* Collapsible Panels (Paste Text & Engineer Controls) */
     details.drawer {
       background: var(--surface);
       border: 1px solid var(--border);
@@ -321,6 +366,13 @@
       outline: none;
     }
     .field input:focus, .field textarea:focus { border-color: var(--gold); }
+    .helper-hint {
+      font-size: 11px;
+      color: var(--muted);
+      line-height: 1.45;
+    }
+    .helper-hint a { color: var(--gold); text-decoration: none; }
+    .helper-hint a:hover { text-decoration: underline; }
 
     /* Center Stage */
     .stage {
@@ -333,7 +385,6 @@
       min-height: calc(100vh - 102px);
     }
 
-    /* Live Interactive 3-Step Pipeline Bar */
     .pipeline-bar {
       padding: 12px 18px;
       border-bottom: 1px solid var(--border);
@@ -388,7 +439,6 @@
     .step-pill.done .num { background: var(--green); color: #0b0d10; }
     .step-arrow { color: var(--border-strong); font-size: 12px; }
 
-    /* Chat Thread */
     .chat-feed {
       flex: 1;
       padding: 20px 22px;
@@ -398,7 +448,6 @@
       gap: 18px;
     }
 
-    /* Welcome Hero Inside Chat */
     .welcome {
       max-width: 680px;
       margin: 18px auto 6px;
@@ -454,7 +503,6 @@
     .prompt-card.trap .prompt-kicker { color: #fbbf24; }
     .prompt-text { font-size: 13px; color: var(--paper); line-height: 1.4; }
 
-    /* Messages */
     .turn {
       display: flex;
       flex-direction: column;
@@ -516,6 +564,16 @@
       color: #edeae2;
       white-space: pre-wrap;
     }
+    .ai-text strong { color: #ffffff; font-weight: 700; }
+    .inline-code {
+      font-family: var(--mono);
+      font-size: 12.5px;
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      color: var(--gold-bright);
+      padding: 1px 6px;
+      border-radius: 5px;
+    }
     .cite-btn {
       display: inline-flex;
       align-items: center;
@@ -544,7 +602,6 @@
       line-height: 1.5;
     }
 
-    /* Proof / Sources Section Inside Each Answer */
     .proof-bar {
       display: flex;
       align-items: center;
@@ -625,7 +682,6 @@
       border-radius: 3px;
     }
 
-    /* Composer Bottom Bar */
     .composer-wrap {
       border-top: 1px solid var(--border);
       padding: 14px 18px;
@@ -671,7 +727,6 @@
     .composer input:focus { border-color: var(--gold); }
     .composer button { padding: 13px 20px; border-radius: 12px; font-size: 14px; }
 
-    /* Modal for Live Accuracy Test */
     .modal-backdrop {
       position: fixed;
       inset: 0;
@@ -752,6 +807,10 @@
         <div class="brand-sub">Ask your documents anything — with verified proof &amp; zero guessing</div>
       </div>
       <div class="topbar-actions">
+        <button class="brain-pill" id="brain-pill" title="Click to configure Gemini or OpenAI API key">
+          <span class="brain-dot"></span>
+          <span id="brain-label">Smart Local Engine</span>
+        </button>
         <button class="btn btn-primary btn-sm" id="btn-open-eval">Run Accuracy Test</button>
         <a class="btn btn-sm" href="https://github.com/AaronRodge/veritas-rag" target="_blank">GitHub ↗</a>
         <a class="btn btn-ghost btn-sm" href="https://aaron-rodge-portfolio.vercel.app" target="_blank">Aaron Rodge Silva</a>
@@ -760,7 +819,7 @@
 
     <!-- MAIN 2-COLUMN WORKSPACE -->
     <div class="main-grid">
-      <!-- LEFT SIDEBAR: Simple Files + Collapsible Engineer Controls -->
+      <!-- LEFT SIDEBAR -->
       <aside class="sidebar">
         <div class="card">
           <div class="card-head">
@@ -775,7 +834,16 @@
             <input type="file" id="file-input" accept=".pdf,.md,.txt,.csv,.json" hidden />
           </div>
 
+          <div class="scope-bar" id="scope-bar">
+            <span id="scope-label">Focused on 1 file</span>
+            <button class="btn btn-ghost btn-sm" id="btn-clear-focus" style="padding:2px 6px;color:#fff;">Show All</button>
+          </div>
+
           <div class="doc-list" id="doc-list"></div>
+          <div style="font-size:11px;color:var(--muted);display:flex;justify-content:space-between;align-items:center;">
+            <span>Click any file to focus only on it</span>
+            <button class="btn btn-ghost btn-sm" id="btn-clear-samples" style="padding:2px 6px;font-size:11px;display:none;">Hide Samples</button>
+          </div>
         </div>
 
         <details class="drawer">
@@ -792,8 +860,27 @@
         </details>
 
         <details class="drawer" id="eng-drawer">
-          <summary><span>⚙️ Engineering Controls (For Tech Interviews)</span><span>▾</span></summary>
+          <summary><span>⚙️ AI Model &amp; Engineering Controls</span><span>▾</span></summary>
           <div class="drawer-body">
+            <div class="field">
+              <div class="ctrl-label"><span>AI Reasoning Brain</span><strong id="provider-status-label">Auto</strong></div>
+              <select id="provider-select">
+                <option value="auto">Auto (Best Available: Gemini / OpenAI / Local)</option>
+                <option value="gemini">Google Gemini (gemini-2.5-flash)</option>
+                <option value="openai">OpenAI (gpt-4o-mini)</option>
+                <option value="local">Smart Local Mode (Zero API Key)</option>
+              </select>
+            </div>
+            <div class="field">
+              <input type="password" id="api-key-input" placeholder="Paste Gemini (AIza...) or OpenAI (sk-...) key" />
+              <div class="helper-hint" style="margin-top:5px;">
+                Key stays in browser memory only (never saved). Get a free key at
+                <a href="https://aistudio.google.com/apikey" target="_blank">Google AI Studio ↗</a>.
+              </div>
+            </div>
+
+            <hr style="border:none;border-top:1px solid var(--border);margin:2px 0;" />
+
             <div>
               <div class="ctrl-label"><span>Search Engine Mode</span><strong id="mode-label">Hybrid RRF</strong></div>
               <div class="seg" id="mode-seg">
@@ -820,25 +907,12 @@
               <div class="ctrl-label" style="margin-top:8px;"><span>Sources to Check (Top-K)</span><strong id="val-topk">4</strong></div>
               <input type="range" id="top-k" min="2" max="8" step="1" value="4" />
             </div>
-
-            <div class="field">
-              <div class="ctrl-label"><span>Optional AI Model (BYOK)</span><strong>Free Local Default</strong></div>
-              <select id="provider-select">
-                <option value="local">Free Local Mode (Zero API Key Needed)</option>
-                <option value="openai">OpenAI (gpt-4o-mini + embeddings)</option>
-                <option value="gemini">Gemini (gemini-2.5-flash + embeddings)</option>
-              </select>
-            </div>
-            <div class="field">
-              <input type="password" id="api-key-input" placeholder="Optional API key (never saved)" />
-            </div>
           </div>
         </details>
       </aside>
 
       <!-- MAIN INTERACTIVE CHAT STAGE -->
       <section class="stage">
-        <!-- Animated 3-Step Pipeline Indicator -->
         <div class="pipeline-bar">
           <div class="steps-row">
             <span class="step-pill done" id="step-1"><span class="num">1</span> Docs Indexed</span>
@@ -850,26 +924,25 @@
           <button class="btn btn-ghost btn-sm" id="btn-clear-chat">Clear Chat</button>
         </div>
 
-        <!-- Conversation Feed -->
         <div class="chat-feed" id="chat-feed">
           <div class="welcome" id="welcome-view">
             <h1>Ask your docs. <span>See the proof.</span></h1>
             <p>
-              Upload any PDF on the left — or test with the 3 pre-loaded engineering docs below.
-              Every answer cites its exact paragraph and <strong>refuses to guess</strong> if the answer isn't there.
+              Upload any PDF on the left — then ask for <strong>summaries, 1–10 document ratings, or exact facts</strong>.
+              Every answer cites its source paragraph and <strong>refuses to guess</strong> on out-of-scope facts.
             </p>
             <div class="prompt-grid">
+              <div class="prompt-card" data-q="Summarize the document and highlight the key takeaways">
+                <div class="prompt-kicker">✨ Document Summary</div>
+                <div class="prompt-text">Summarize my document and highlight the key takeaways</div>
+              </div>
+              <div class="prompt-card" data-q="How would you rate this document from 1-10 and why?">
+                <div class="prompt-kicker">⭐ Quality Review (1–10)</div>
+                <div class="prompt-text">Rate this document from 1–10 and explain strengths &amp; gaps</div>
+              </div>
               <div class="prompt-card" data-q="What is the P95 latency SLA and automatic rollback trigger for production inference?">
                 <div class="prompt-kicker">⚡ Exact Metrics Lookup</div>
                 <div class="prompt-text">What is the P95 latency SLA and automatic rollback trigger?</div>
-              </div>
-              <div class="prompt-card" data-q="How does Reciprocal Rank Fusion RRF combine BM25 and dense vector scores?">
-                <div class="prompt-kicker">🧠 How This RAG Works</div>
-                <div class="prompt-text">How does Hybrid Search (BM25 + Vectors + RRF) combine results?</div>
-              </div>
-              <div class="prompt-card" data-q="How is PII anonymized before model ingestion and how long are telemetry logs retained?">
-                <div class="prompt-kicker">🔒 Security &amp; Privacy</div>
-                <div class="prompt-text">How is private user data protected and how long are logs kept?</div>
               </div>
               <div class="prompt-card trap" data-q="What was the company's total Q4 2024 net profit in European euros?">
                 <div class="prompt-kicker">🛡️ Anti-Hallucination Test</div>
@@ -879,16 +952,16 @@
           </div>
         </div>
 
-        <!-- Bottom Composer -->
         <div class="composer-wrap">
           <div class="quick-strip">
+            <button class="q-pill" data-q="Summarize the document and list the key takeaways">✨ Summarize</button>
+            <button class="q-pill" data-q="How would you rate the document from 1-10 and why?">⭐ Rate 1–10</button>
             <button class="q-pill" data-q="What is the P95 latency SLA and automatic rollback trigger for production inference?">⚡ Latency SLA</button>
             <button class="q-pill" data-q="How does Reciprocal Rank Fusion RRF combine BM25 and dense vector scores?">🧠 Hybrid RRF</button>
-            <button class="q-pill" data-q="How is PII anonymized before model ingestion and how long are telemetry logs retained?">🔒 PII &amp; Logs</button>
-            <button class="q-pill trap" data-q="What was the company's total Q4 2024 net profit in European euros?">🛡️ Trick Question (Refusal Test)</button>
+            <button class="q-pill trap" data-q="What was the company's total Q4 2024 net profit in European euros?">🛡️ Trick Question</button>
           </div>
           <form class="composer" id="query-form">
-            <input type="text" id="query-input" placeholder="Ask any question about your uploaded documents..." autocomplete="off" required />
+            <input type="text" id="query-input" placeholder="Ask anything — summarize, rate 1-10, or look up exact details..." autocomplete="off" required />
             <button type="submit" class="btn btn-primary" id="btn-ask">Ask ↗</button>
           </form>
         </div>
@@ -912,10 +985,28 @@
   <script>
     let currentMode = "hybrid";
     let turnCounter = 0;
+    let focusedDocId = null;
+    let serverLlmStatus = { llm_configured: false, default_provider: "local", default_model: "smart-local-rag" };
+    let chatHistory = [];
+    // Keeps client-uploaded text in browser memory so Vercel serverless cold starts never lose your PDF
+    let clientUploads = [];
+    let currentDocs = [];
+
     const el = (id) => document.getElementById(id);
 
     function escapeHtml(str) {
       return String(str).replace(/[&<>"']/g, (m) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[m]));
+    }
+
+    function formatAnswerHtml(text, tid) {
+      let safe = escapeHtml(text);
+      safe = safe.replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>");
+      safe = safe.replace(/`([^`]+)`/g, '<code class="inline-code">$1</code>');
+      safe = safe.replace(
+        /\[(\d+)\]/g,
+        (_, n) => `<button class="cite-btn" onclick="toggleProof(${tid}, ${n})" title="Click to inspect proof source #${n}">[${n}]</button>`
+      );
+      return safe;
     }
 
     function highlightTerms(text, terms) {
@@ -934,41 +1025,153 @@
       if (step === 3) { s2.classList.add("done"); s3.classList.add("done"); }
     }
 
-    async function refreshStatus() {
-      const [hRes, dRes] = await Promise.all([fetch("/api/health"), fetch("/api/documents")]);
-      const health = await hRes.json();
-      const docs = await dRes.json();
-      const totalChunks = docs.reduce((s, d) => s + (d.chunk_count || 0), 0);
+    function updateBrainIndicator() {
+      const pill = el("brain-pill");
+      const label = el("brain-label");
+      const sel = el("provider-select").value;
+      const key = el("api-key-input").value.trim();
 
+      if (sel === "local") {
+        pill.classList.remove("ai-live");
+        label.textContent = "Smart Local Engine";
+        el("provider-status-label").textContent = "Local Only";
+        return;
+      }
+
+      if (key) {
+        pill.classList.add("ai-live");
+        const detected = sel === "openai" || key.startsWith("sk-") ? "OpenAI GPT-4o-mini" : "Gemini 2.5 Flash";
+        label.textContent = `AI Brain: ${detected}`;
+        el("provider-status-label").textContent = "BYOK Active";
+        return;
+      }
+
+      if (serverLlmStatus.llm_configured) {
+        pill.classList.add("ai-live");
+        const pretty = serverLlmStatus.default_model.includes("gemini")
+          ? "Gemini 2.5 Flash"
+          : serverLlmStatus.default_model.includes("gpt")
+          ? "OpenAI GPT-4o-mini"
+          : serverLlmStatus.default_model;
+        label.textContent = `AI Brain: ${pretty}`;
+        el("provider-status-label").textContent = "Server Ready";
+        return;
+      }
+
+      pill.classList.remove("ai-live");
+      label.textContent = "Smart Local · Add AI Key";
+      el("provider-status-label").textContent = "Smart Local";
+    }
+
+    el("brain-pill").onclick = () => {
+      const drawer = el("eng-drawer");
+      drawer.open = true;
+      el("api-key-input").focus();
+    };
+    el("provider-select").onchange = updateBrainIndicator;
+    el("api-key-input").oninput = updateBrainIndicator;
+
+    function renderDocList() {
+      const docs = currentDocs;
+      const hasSamples = docs.some(d => d.source_type === "sample");
+      const hasUploads = docs.some(d => d.source_type === "upload");
+      el("btn-clear-samples").style.display = (hasSamples && hasUploads) ? "inline-flex" : "none";
+
+      const totalChunks = docs.reduce((s, d) => s + (d.chunk_count || 0), 0);
       el("pill-count").textContent = `${docs.length} file${docs.length === 1 ? "" : "s"}`;
       el("pill-chunks").textContent = totalChunks;
-      el("chunk-size").value = health.chunk_size;
-      el("val-chunk-size").textContent = `${health.chunk_size} chars`;
-      el("chunk-overlap").value = health.chunk_overlap;
-      el("val-chunk-overlap").textContent = `${health.chunk_overlap} chars`;
+
+      if (focusedDocId && !docs.some(d => d.doc_id === focusedDocId)) {
+        focusedDocId = null;
+      }
+      const focusedDoc = docs.find(d => d.doc_id === focusedDocId);
+      const scopeBar = el("scope-bar");
+      if (focusedDoc) {
+        scopeBar.classList.add("visible");
+        el("scope-label").textContent = `Focused: ${focusedDoc.filename}`;
+      } else {
+        scopeBar.classList.remove("visible");
+      }
 
       if (!docs.length) {
         el("doc-list").innerHTML = `<div style="font-size:12px;color:var(--muted);text-align:center;padding:12px;">No files yet. Drop a PDF above or click Reset.</div>`;
         return;
       }
 
-      el("doc-list").innerHTML = docs.map(d => `
-        <div class="doc-item">
-          <div class="doc-info">
-            <div class="doc-name" title="${escapeHtml(d.filename)}">${escapeHtml(d.filename)}</div>
-            <div class="doc-meta">
-              <span class="tag ${d.source_type === "sample" ? "tag-sample" : "tag-upload"}">${d.source_type === "sample" ? "sample" : "uploaded"}</span>
-              <span>${d.pages}p &middot; ${d.chunk_count} slices</span>
+      el("doc-list").innerHTML = docs.map(d => {
+        const isFocused = d.doc_id === focusedDocId;
+        return `
+          <div class="doc-item ${isFocused ? "focused" : ""}" onclick="toggleFocusDoc('${d.doc_id}')">
+            <div class="doc-info">
+              <div class="doc-name" title="${escapeHtml(d.filename)}">${escapeHtml(d.filename)}</div>
+              <div class="doc-meta">
+                <span class="tag ${d.source_type === "sample" ? "tag-sample" : "tag-upload"}">${d.source_type === "sample" ? "sample" : "uploaded"}</span>
+                ${isFocused ? '<span class="tag tag-focus">focused</span>' : ""}
+                <span>${d.pages}p &middot; ${d.chunk_count} slices</span>
+              </div>
             </div>
+            <button class="btn-x" onclick="event.stopPropagation(); removeDoc('${d.doc_id}')" title="Remove file">&times;</button>
           </div>
-          <button class="btn-x" onclick="removeDoc('${d.doc_id}')" title="Remove file">&times;</button>
-        </div>
-      `).join("");
+        `;
+      }).join("");
+    }
+
+    window.toggleFocusDoc = function(docId) {
+      focusedDocId = (focusedDocId === docId) ? null : docId;
+      renderDocList();
+    };
+
+    el("btn-clear-focus").onclick = () => {
+      focusedDocId = null;
+      renderDocList();
+    };
+
+    async function refreshStatus() {
+      const [hRes, dRes] = await Promise.all([fetch("/api/health"), fetch("/api/documents")]);
+      const health = await hRes.json();
+      const docs = await dRes.json();
+
+      serverLlmStatus = {
+        llm_configured: !!health.llm_configured,
+        default_provider: health.default_provider || "local",
+        default_model: health.default_model || "smart-local-rag",
+      };
+      updateBrainIndicator();
+
+      // Merge any clientUploads that a fresh serverless worker hasn't re-hydrated yet
+      const serverIds = new Set(docs.map(d => d.doc_id));
+      currentDocs = [...docs];
+      for (const cu of clientUploads) {
+        if (!serverIds.has(cu.doc_id)) {
+          currentDocs.push({
+            doc_id: cu.doc_id,
+            filename: cu.filename,
+            pages: cu.pages.length,
+            chunk_count: Math.max(1, Math.ceil(cu.pages.reduce((s, p) => s + p[1].length, 0) / 520)),
+            char_count: cu.pages.reduce((s, p) => s + p[1].length, 0),
+            source_type: "upload",
+          });
+        }
+      }
+
+      el("chunk-size").value = health.chunk_size;
+      el("val-chunk-size").textContent = `${health.chunk_size} chars`;
+      el("chunk-overlap").value = health.chunk_overlap;
+      el("val-chunk-overlap").textContent = `${health.chunk_overlap} chars`;
+      renderDocList();
     }
 
     window.removeDoc = async function(docId) {
+      clientUploads = clientUploads.filter(c => c.doc_id !== docId);
+      if (focusedDocId === docId) focusedDocId = null;
       await fetch(`/api/documents/${docId}`, { method: "DELETE" });
       await refreshStatus();
+    };
+
+    el("btn-clear-samples").onclick = async () => {
+      await fetch("/api/documents/clear-samples", { method: "POST" });
+      await refreshStatus();
+      appendSystemNote("Hid the 3 starter docs — queries now focus purely on your uploaded files.");
     };
 
     async function uploadFile(file) {
@@ -984,8 +1187,19 @@
         return;
       }
       const doc = await res.json();
+      if (doc.extracted_pages) {
+        clientUploads = clientUploads.filter(c => c.doc_id !== doc.doc_id);
+        clientUploads.push({
+          doc_id: doc.doc_id,
+          filename: doc.filename,
+          pages: doc.extracted_pages,
+          source_type: "upload",
+        });
+      }
+      // Auto-focus newly uploaded file so follow-up questions like "rate this document" target it cleanly!
+      focusedDocId = doc.doc_id;
       await refreshStatus();
-      appendSystemNote(`Indexed "${doc.filename}" (${doc.pages} page${doc.pages === 1 ? "" : "s"}, ${doc.chunk_count} searchable slices). You can ask questions about it now!`);
+      appendSystemNote(`Indexed & focused on "${doc.filename}" (${doc.pages} page${doc.pages === 1 ? "" : "s"}, ${doc.chunk_count} slices). Ask to summarize, rate 1–10, or look up any detail!`);
     }
 
     function appendSystemNote(msg) {
@@ -993,6 +1207,7 @@
       if (w) w.style.display = "none";
       const feed = el("chat-feed");
       const div = document.createElement("div");
+      div.className = "sys-note";
       div.style.cssText = "font-size:12.5px;color:var(--gold);background:var(--gold-dim);border:1px solid rgba(200,169,107,0.3);padding:9px 13px;border-radius:10px;text-align:center;";
       div.textContent = "✓ " + msg;
       feed.appendChild(div);
@@ -1022,22 +1237,35 @@
       });
       if (res.ok) {
         const doc = await res.json();
+        if (doc.extracted_pages) {
+          clientUploads.push({
+            doc_id: doc.doc_id,
+            filename: doc.filename,
+            pages: doc.extracted_pages,
+            source_type: "upload",
+          });
+        }
+        focusedDocId = doc.doc_id;
         el("paste-content").value = "";
         await refreshStatus();
-        appendSystemNote(`Indexed "${doc.filename}" (${doc.chunk_count} slices). Ready for questions!`);
+        appendSystemNote(`Indexed & focused on "${doc.filename}" (${doc.chunk_count} slices). Ready for questions!`);
       }
     };
 
     el("btn-reset").onclick = async () => {
+      clientUploads = [];
+      focusedDocId = null;
       await fetch("/api/reset", { method: "POST" });
       await refreshStatus();
       appendSystemNote("Restored the 3 default engineering documents.");
     };
 
     el("btn-clear-chat").onclick = () => {
+      chatHistory = [];
       el("chat-feed").querySelectorAll(".turn, .sys-note").forEach(n => n.remove());
-      el("chat-feed").innerHTML = "";
-      location.reload();
+      const w = el("welcome-view");
+      if (w) w.style.display = "";
+      setPipelineStep(1);
     };
 
     el("chunk-size").oninput = (e) => el("val-chunk-size").textContent = `${e.target.value} chars`;
@@ -1095,7 +1323,7 @@
       turnDiv.innerHTML = `
         <div class="user-bubble">${escapeHtml(queryText)}</div>
         <div class="ai-card" id="ai-${tid}">
-          <div style="font-size:13px;color:var(--muted);">Searching documents &amp; checking citations...</div>
+          <div style="font-size:13px;color:var(--muted);">Reading documents &amp; verifying citations...</div>
         </div>
       `;
       feed.appendChild(turnDiv);
@@ -1115,6 +1343,9 @@
             min_confidence: Number(el("min-conf").value),
             provider: el("provider-select").value,
             api_key: el("api-key-input").value.trim() || null,
+            doc_ids: focusedDocId ? [focusedDocId] : null,
+            history: chatHistory.slice(-6),
+            ephemeral_docs: clientUploads,
           }),
         });
         const data = await res.json();
@@ -1125,23 +1356,31 @@
           return;
         }
 
+        chatHistory.push({ role: "user", content: queryText });
+        chatHistory.push({ role: "assistant", content: data.answer });
+
         setPipelineStep(3);
         if (data.abstained) card.classList.add("abstained");
 
         const badge = data.abstained
           ? `<span class="trust-badge trust-stop">🛡️ Refused to Guess · Anti-Hallucination Guardrail</span>`
+          : data.intent === "evaluate_doc"
+          ? `<span class="trust-badge trust-ok">⭐ Grounded Document Review · ${(data.grounding_score * 100).toFixed(0)}% Cited</span>`
+          : data.intent === "summarize_doc"
+          ? `<span class="trust-badge trust-ok">✨ Grounded Summary · ${(data.grounding_score * 100).toFixed(0)}% Cited</span>`
           : `<span class="trust-badge trust-ok">✓ Verified from Your Docs · ${(data.grounding_score * 100).toFixed(0)}% Grounded</span>`;
 
-        const formattedAnswer = escapeHtml(data.answer).replace(
-          /\[(\d+)\]/g,
-          (_, n) => `<button class="cite-btn" onclick="toggleProof(${tid}, ${n})" title="Click to inspect proof source #${n}">[${n}]</button>`
-        );
+        const formattedAnswer = formatAnswerHtml(data.answer, tid);
+
+        const noticeHtml = data.llm_notice
+          ? `<div class="guard-explain"><strong>Notice:</strong> ${escapeHtml(data.llm_notice)}</div>`
+          : "";
 
         const guardHtml = data.abstention_reason
           ? `<div class="guard-explain"><strong>Why it stopped:</strong> Match confidence was <strong>${(data.confidence_score * 100).toFixed(1)}%</strong> (below safety minimum). Instead of making up an answer, VeritasRAG abstained.</div>`
           : "";
 
-        const sourceChips = data.citations.slice(0, 3).map(h => `
+        const sourceChips = data.citations.slice(0, 4).map(h => `
           <button class="source-chip" onclick="toggleProof(${tid}, ${h.citation_index})">
             <span class="cite-btn" style="margin:0;">[${h.citation_index}]</span>
             ${escapeHtml(h.filename)} <span style="color:var(--muted);">p.${h.page}</span>
@@ -1165,20 +1404,25 @@
           </div>
         `).join("");
 
-        card.innerHTML = `
-          <div class="ai-header">
-            ${badge}
-            <span class="ai-meta">${data.mode.toUpperCase()} &middot; ${(data.confidence_score * 100).toFixed(0)}% match &middot; ${data.latency.total_ms} ms</span>
-          </div>
-          ${guardHtml}
-          <div class="ai-text">${formattedAnswer}</div>
+        const proofSection = data.citations.length ? `
           <div class="proof-bar">
             <div class="source-chips">${sourceChips}</div>
             <button class="btn btn-sm" onclick="toggleProof(${tid})">Inspect Proof (${data.citations.length}) ▾</button>
           </div>
-          <div class="proof-panel ${data.abstained ? "" : ""}" id="proof-${tid}">
+          <div class="proof-panel" id="proof-${tid}">
             ${proofCards}
           </div>
+        ` : "";
+
+        card.innerHTML = `
+          <div class="ai-header">
+            ${badge}
+            <span class="ai-meta">${escapeHtml(data.provider_used)} &middot; ${data.latency.total_ms} ms</span>
+          </div>
+          ${noticeHtml}
+          ${guardHtml}
+          <div class="ai-text">${formattedAnswer}</div>
+          ${proofSection}
         `;
         feed.scrollTop = feed.scrollHeight;
       } finally {

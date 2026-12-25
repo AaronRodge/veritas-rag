@@ -1,10 +1,11 @@
 from __future__ import annotations
 
 import hashlib
+import os
 import time
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Literal
+from typing import Literal, Optional
 
 from fastapi import FastAPI, File, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
@@ -13,7 +14,13 @@ from fastapi.staticfiles import StaticFiles
 
 from app.chunking import chunk_pages, extract_pages_from_pdf, extract_pages_from_text
 from app.evaluator import run_benchmark
-from app.generator import synthesize_answer
+from app.generator import (
+    classify_query_intent,
+    get_server_llm_status,
+    references_single_uploaded_doc,
+    resolve_llm_provider,
+    synthesize_answer,
+)
 from app.retriever import HybridRetriever
 from app.schemas import (
     Chunk,
@@ -30,6 +37,26 @@ BASE_DIR = Path(__file__).resolve().parent.parent
 SAMPLE_DOCS_DIR = BASE_DIR / "sample_docs"
 BENCHMARK_PATH = BASE_DIR / "eval" / "benchmark.json"
 STATIC_DIR = BASE_DIR / "static"
+
+
+def _load_local_env() -> None:
+    """Load optional .env.local or .env in local dev without overriding platform env vars."""
+    for filename in (".env.local", ".env"):
+        env_path = BASE_DIR / filename
+        if not env_path.exists():
+            continue
+        for raw_line in env_path.read_text(encoding="utf-8").splitlines():
+            line = raw_line.strip()
+            if not line or line.startswith("#") or "=" not in line:
+                continue
+            key, val = line.split("=", 1)
+            key = key.strip()
+            val = val.strip().strip('"').strip("'")
+            if key and key not in os.environ:
+                os.environ[key] = val
+
+
+_load_local_env()
 
 
 @dataclass
@@ -79,18 +106,40 @@ class RAGStore:
         self.chunks = all_chunks
         self.retriever.index(all_chunks)
 
-    def add_document(self, filename: str, pages: list[tuple[int, str]], source_type: Literal["sample", "upload"] = "upload") -> DocumentSummary:
+    def add_document(
+        self,
+        filename: str,
+        pages: list[tuple[int, str]],
+        source_type: Literal["sample", "upload"] = "upload",
+        doc_id: Optional[str] = None,
+        include_pages: bool = False,
+    ) -> DocumentSummary:
         if not pages:
             raise HTTPException(status_code=400, detail="No readable text found in document.")
-        doc_id = hashlib.sha1(f"{filename}:{time.time_ns()}".encode()).hexdigest()[:8]
-        self.documents[doc_id] = StoredDocument(
-            doc_id=doc_id,
+        assigned_id = doc_id or hashlib.sha1(f"{filename}:{time.time_ns()}".encode()).hexdigest()[:8]
+        self.documents[assigned_id] = StoredDocument(
+            doc_id=assigned_id,
             filename=filename,
             pages=pages,
             source_type=source_type,
         )
         self.rebuild_index()
-        return self.summarize_doc(doc_id)
+        return self.summarize_doc(assigned_id, include_pages=include_pages)
+
+    def ensure_ephemeral_docs(self, ephemeral_docs: list) -> None:
+        """Re-hydrate client-cached uploaded docs transparently if serverless cold-started a fresh worker."""
+        changed = False
+        for edoc in ephemeral_docs:
+            if edoc.doc_id not in self.documents and edoc.pages:
+                self.documents[edoc.doc_id] = StoredDocument(
+                    doc_id=edoc.doc_id,
+                    filename=edoc.filename,
+                    pages=edoc.pages,
+                    source_type=edoc.source_type,
+                )
+                changed = True
+        if changed:
+            self.rebuild_index()
 
     def remove_document(self, doc_id: str) -> None:
         if doc_id not in self.documents:
@@ -98,7 +147,15 @@ class RAGStore:
         del self.documents[doc_id]
         self.rebuild_index()
 
-    def summarize_doc(self, doc_id: str) -> DocumentSummary:
+    def remove_sample_docs(self) -> int:
+        sample_ids = [d.doc_id for d in self.documents.values() if d.source_type == "sample"]
+        for doc_id in sample_ids:
+            del self.documents[doc_id]
+        if sample_ids:
+            self.rebuild_index()
+        return len(sample_ids)
+
+    def summarize_doc(self, doc_id: str, include_pages: bool = False) -> DocumentSummary:
         doc = self.documents[doc_id]
         doc_chunks = [c for c in self.chunks if c.doc_id == doc_id]
         char_count = sum(len(text) for _, text in doc.pages)
@@ -109,10 +166,14 @@ class RAGStore:
             chunk_count=len(doc_chunks),
             char_count=char_count,
             source_type=doc.source_type,
+            extracted_pages=doc.pages if include_pages else None,
         )
 
     def list_documents(self) -> list[DocumentSummary]:
         return [self.summarize_doc(doc_id) for doc_id in self.documents]
+
+    def uploaded_doc_ids(self) -> list[str]:
+        return [d.doc_id for d in self.documents.values() if d.source_type == "upload"]
 
 
 store = RAGStore()
@@ -120,7 +181,7 @@ store = RAGStore()
 app = FastAPI(
     title="VeritasRAG — Hybrid RAG Engine",
     description="Production-style Hybrid RAG (BM25 + Dense Embeddings + RRF) with inline citations, abstention guardrails & automated eval.",
-    version="1.0.0",
+    version="1.2.0",
 )
 
 app.add_middleware(
@@ -133,12 +194,14 @@ app.add_middleware(
 
 @app.get("/api/health")
 def health() -> dict:
+    llm_status = get_server_llm_status()
     return {
         "status": "ok",
         "documents": len(store.documents),
         "chunks": len(store.chunks),
         "chunk_size": store.chunk_size,
         "chunk_overlap": store.chunk_overlap,
+        **llm_status,
     }
 
 
@@ -170,19 +233,25 @@ async def ingest_file(file: UploadFile = File(...)) -> DocumentSummary:
             text = raw.decode("latin-1", errors="ignore")
         pages = extract_pages_from_text(text)
 
-    return store.add_document(filename=filename, pages=pages, source_type="upload")
+    return store.add_document(filename=filename, pages=pages, source_type="upload", include_pages=True)
 
 
 @app.post("/api/ingest/text", response_model=DocumentSummary)
 def ingest_text(payload: IngestTextRequest) -> DocumentSummary:
     pages = extract_pages_from_text(payload.content)
-    return store.add_document(filename=payload.filename, pages=pages, source_type="upload")
+    return store.add_document(filename=payload.filename, pages=pages, source_type="upload", include_pages=True)
 
 
 @app.delete("/api/documents/{doc_id}")
 def delete_document(doc_id: str) -> dict:
     store.remove_document(doc_id)
     return {"deleted": doc_id, "remaining_chunks": len(store.chunks)}
+
+
+@app.post("/api/documents/clear-samples")
+def clear_sample_documents() -> dict:
+    removed = store.remove_sample_docs()
+    return {"removed_samples": removed, "documents": len(store.documents), "chunks": len(store.chunks)}
 
 
 @app.post("/api/reindex")
@@ -208,27 +277,74 @@ def reset_store() -> dict:
 
 @app.post("/api/query", response_model=QueryResponse)
 def query_rag(payload: QueryRequest) -> QueryResponse:
+    if payload.ephemeral_docs:
+        store.ensure_ephemeral_docs(payload.ephemeral_docs)
+
     if not store.chunks:
-        raise HTTPException(status_code=400, detail="No documents indexed. Upload a file or reset sample docs.")
+        raise HTTPException(status_code=400, detail="No documents indexed. Upload a file or click Reset to load sample docs.")
 
     t_start = time.perf_counter()
-    hits, confidence, emb_backend = store.retriever.retrieve(
-        query=payload.query,
-        top_k=payload.top_k,
-        mode=payload.mode,
-        dense_weight=payload.dense_weight,
-        provider=payload.provider,
-        api_key=payload.api_key,
-    )
+    intent = classify_query_intent(payload.query, history=payload.history)
+
+    # Determine target document scope cleanly
+    allowed_ids: Optional[set[str]] = None
+    if payload.doc_ids:
+        valid = {d for d in payload.doc_ids if d in store.documents}
+        if valid:
+            allowed_ids = valid
+
+    # When the user asks holistically about "the document" / "this pdf" and has uploaded a file,
+    # focus cleanly on their most recent uploaded document unless they explicitly scoped otherwise.
+    if allowed_ids is None and intent in ("evaluate_doc", "summarize_doc"):
+        uploaded = store.uploaded_doc_ids()
+        if uploaded:
+            if references_single_uploaded_doc(payload.query) or len(uploaded) == 1:
+                allowed_ids = {uploaded[-1]}
+            else:
+                allowed_ids = set(uploaded)
+
+    scoped_docs = [
+        d for d in store.documents.values()
+        if allowed_ids is None or d.doc_id in allowed_ids
+    ]
+    scoped_filenames = [d.filename for d in scoped_docs]
+    all_filenames = [d.filename for d in store.documents.values()]
+
+    resolved_provider, resolved_key, _ = resolve_llm_provider(payload.provider, payload.api_key)
+
+    if intent in ("general_chat", "list_docs"):
+        hits = []
+        confidence = 1.0
+        emb_backend = "intent-router"
+    elif intent in ("evaluate_doc", "summarize_doc"):
+        hits = store.retriever.sample_document_chunks(
+            allowed_doc_ids=allowed_ids,
+            max_chunks=max(payload.top_k, 6),
+        )
+        confidence = 0.92 if hits else 0.0
+        emb_backend = "full-doc-sampler"
+    else:
+        hits, confidence, emb_backend = store.retriever.retrieve(
+            query=payload.query,
+            top_k=payload.top_k,
+            mode=payload.mode,
+            dense_weight=payload.dense_weight,
+            provider=resolved_provider,
+            api_key=resolved_key,
+            allowed_doc_ids=allowed_ids,
+        )
     t_ret = time.perf_counter()
 
-    answer, abstained, reason, grounding, provider_used = synthesize_answer(
+    answer, abstained, reason, grounding, provider_used, llm_notice = synthesize_answer(
         query=payload.query,
         hits=hits,
         confidence=confidence,
         min_confidence=payload.min_confidence,
         provider=payload.provider,
         api_key=payload.api_key,
+        intent=intent,
+        history=payload.history,
+        all_filenames=all_filenames,
     )
     t_end = time.perf_counter()
 
@@ -248,6 +364,9 @@ def query_rag(payload: QueryRequest) -> QueryResponse:
             synthesis_ms=round((t_end - t_ret) * 1000.0, 2),
             total_ms=round((t_end - t_start) * 1000.0, 2),
         ),
+        intent=intent,
+        llm_notice=llm_notice,
+        scoped_filenames=scoped_filenames,
     )
 
 

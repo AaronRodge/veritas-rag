@@ -23,6 +23,7 @@ class DocumentSummary(BaseModel):
     chunk_count: int
     char_count: int
     source_type: Literal["sample", "upload"] = "upload"
+    extracted_pages: Optional[list[tuple[int, str]]] = None
 
 
 class RetrievalHit(BaseModel):
@@ -41,14 +42,32 @@ class RetrievalHit(BaseModel):
     matched_terms: list[str] = Field(default_factory=list)
 
 
+class ChatTurn(BaseModel):
+    role: Literal["user", "assistant"]
+    content: str = Field(..., max_length=2500)
+
+
+class EphemeralDoc(BaseModel):
+    doc_id: str
+    filename: str
+    pages: list[tuple[int, str]]
+    source_type: Literal["sample", "upload"] = "upload"
+
+
 class QueryRequest(BaseModel):
-    query: str = Field(..., min_length=2, max_length=1200)
+    query: str = Field(..., min_length=1, max_length=1200)
     top_k: int = Field(default=4, ge=1, le=10)
     mode: Literal["hybrid", "dense", "bm25"] = "hybrid"
     dense_weight: float = Field(default=0.55, ge=0.0, le=1.0)
     min_confidence: float = Field(default=0.16, ge=0.0, le=1.0)
-    provider: Literal["local", "openai", "gemini"] = "local"
+    provider: Literal["auto", "local", "openai", "gemini", "ai_gateway"] = "auto"
     api_key: Optional[str] = Field(default=None, description="Optional BYOK API key (in-memory only, never persisted).")
+    doc_ids: Optional[list[str]] = Field(default=None, description="Optional subset of document IDs to query.")
+    history: list[ChatTurn] = Field(default_factory=list, description="Recent conversation turns for follow-up context.")
+    ephemeral_docs: list[EphemeralDoc] = Field(
+        default_factory=list,
+        description="Optional client-cached uploaded docs to survive serverless cold starts seamlessly.",
+    )
 
 
 class LatencyBreakdown(BaseModel):
@@ -69,6 +88,9 @@ class QueryResponse(BaseModel):
     grounding_score: float
     citations: list[RetrievalHit]
     latency: LatencyBreakdown
+    intent: str = "factual_rag"
+    llm_notice: Optional[str] = None
+    scoped_filenames: list[str] = Field(default_factory=list)
 
 
 class ReindexRequest(BaseModel):
