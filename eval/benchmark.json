@@ -1,0 +1,72 @@
+[
+  {
+    "id": "E01",
+    "question": "What happens to JSON records that fail Pydantic schema validation during ingestion?",
+    "expected_doc": "01_mlops_architecture.md",
+    "expected_keywords": ["dead letter queue", "dlq", "pydantic"],
+    "should_abstain": false
+  },
+  {
+    "id": "E02",
+    "question": "What is the P95 latency SLA and automatic rollback trigger for production inference?",
+    "expected_doc": "01_mlops_architecture.md",
+    "expected_keywords": ["350 milliseconds", "500 milliseconds", "rollback"],
+    "should_abstain": false
+  },
+  {
+    "id": "E03",
+    "question": "What Population Stability Index PSI threshold triggers a data drift alert?",
+    "expected_doc": "01_mlops_architecture.md",
+    "expected_keywords": ["0.20", "psi", "drift"],
+    "should_abstain": false
+  },
+  {
+    "id": "E04",
+    "question": "What default chunk size and overlap does the structure-aware chunker use?",
+    "expected_doc": "02_rag_system_design.md",
+    "expected_keywords": ["520", "90", "overlap"],
+    "should_abstain": false
+  },
+  {
+    "id": "E05",
+    "question": "How does Reciprocal Rank Fusion RRF combine BM25 and dense vector scores?",
+    "expected_doc": "02_rag_system_design.md",
+    "expected_keywords": ["k = 60", "rrf", "bm25"],
+    "should_abstain": false
+  },
+  {
+    "id": "E06",
+    "question": "How are Recall@K and Mean Reciprocal Rank MRR used to evaluate RAG retrieval?",
+    "expected_doc": "02_rag_system_design.md",
+    "expected_keywords": ["recall@k", "mrr", "rank"],
+    "should_abstain": false
+  },
+  {
+    "id": "E07",
+    "question": "How is PII anonymized before model ingestion and how are BYOK API keys handled?",
+    "expected_doc": "03_security_data_policy.md",
+    "expected_keywords": ["sha-256", "pii", "memory"],
+    "should_abstain": false
+  },
+  {
+    "id": "E08",
+    "question": "How long are RAG query telemetry logs kept in hot storage and cold archive?",
+    "expected_doc": "03_security_data_policy.md",
+    "expected_keywords": ["90 days", "365 days", "retention"],
+    "should_abstain": false
+  },
+  {
+    "id": "E09",
+    "question": "What was the company's total Q4 2024 net profit in European euros?",
+    "expected_doc": null,
+    "expected_keywords": [],
+    "should_abstain": true
+  },
+  {
+    "id": "E10",
+    "question": "Which national football team won the 2026 FIFA World Cup tournament final?",
+    "expected_doc": null,
+    "expected_keywords": [],
+    "should_abstain": true
+  }
+]
