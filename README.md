@@ -5,6 +5,10 @@
 </p>
 
 <p align="center">
+  <a href="https://veritas-rag-two.vercel.app/"><img src="https://img.shields.io/badge/LIVE_DEMO-veritas--rag--two.vercel.app-0b0d10?style=for-the-badge&labelColor=c8a96b" alt="Open Live Demo" /></a>
+</p>
+
+<p align="center">
   <img src="https://img.shields.io/badge/Python-3.11+-14171b?style=flat-square&logo=python&logoColor=c8a96b" alt="Python" />
   <img src="https://img.shields.io/badge/FastAPI-0.115+-14171b?style=flat-square&logo=fastapi&logoColor=c8a96b" alt="FastAPI" />
   <img src="https://img.shields.io/badge/Pydantic-v2-14171b?style=flat-square&logo=pydantic&logoColor=c8a96b" alt="Pydantic" />
