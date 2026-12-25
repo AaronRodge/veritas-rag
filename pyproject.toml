@@ -1,3 +1,19 @@
+[project]
+name = "veritas-rag"
+version = "1.0.0"
+description = "Production-style Hybrid RAG Engine (BM25 + Dense Vector + RRF) with inline citations, abstention guardrails & automated Recall@K / MRR evaluation."
+requires-python = ">=3.11"
+dependencies = [
+    "fastapi>=0.115.0",
+    "uvicorn[standard]>=0.32.0",
+    "pydantic>=2.9.0",
+    "pypdf>=5.0.0",
+    "python-multipart>=0.0.12",
+    "httpx>=0.27.0",
+    "numpy>=1.26.0",
+    "scikit-learn>=1.5.0",
+]
+
 [tool.pytest.ini_options]
 pythonpath = ["."]
 testpaths = ["tests"]
