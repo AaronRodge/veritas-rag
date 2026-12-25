@@ -3,27 +3,30 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>VeritasRAG — Hybrid RAG &amp; Evaluation Studio | Aaron Rodge Silva</title>
+  <title>VeritasRAG — Chat With Your Docs (Zero Hallucinations) | Aaron Rodge Silva</title>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Instrument+Serif:ital@0;1&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
   <style>
     :root {
       --bg: #0b0d10;
-      --surface: #12151a;
-      --surface-2: #181c23;
-      --border: #252a33;
-      --border-strong: #343b47;
-      --paper: #f0ede6;
-      --muted: #8e928b;
+      --surface: #12161c;
+      --surface-2: #181d25;
+      --surface-hover: #1f2530;
+      --border: #252b35;
+      --border-strong: #353e4d;
+      --paper: #f2efe8;
+      --text-soft: #c5c3bc;
+      --muted: #8b9089;
       --gold: #c8a96b;
+      --gold-bright: #dfc389;
       --gold-dim: rgba(200, 169, 107, 0.14);
-      --blue: #5b8cff;
-      --blue-dim: rgba(91, 140, 255, 0.14);
+      --blue: #6090ff;
+      --blue-dim: rgba(96, 144, 255, 0.14);
       --green: #22c55e;
-      --green-dim: rgba(34, 197, 94, 0.14);
+      --green-dim: rgba(34, 197, 94, 0.13);
       --amber: #f59e0b;
-      --amber-dim: rgba(245, 158, 11, 0.14);
+      --amber-dim: rgba(245, 158, 11, 0.13);
       --red: #ef4444;
       --serif: "Instrument Serif", Georgia, serif;
       --sans: "DM Sans", -apple-system, BlinkMacSystemFont, sans-serif;
@@ -36,210 +39,58 @@
       background: var(--bg);
       color: var(--paper);
       font-family: var(--sans);
-      min-height: 100vh;
+      height: 100%;
       -webkit-font-smoothing: antialiased;
     }
 
-    /* Top Brand Bar */
+    /* App Shell */
+    .app-shell {
+      display: flex;
+      flex-direction: column;
+      min-height: 100vh;
+    }
+
+    /* Top Header */
     .topbar {
       border-top: 3px solid var(--gold);
       border-bottom: 1px solid var(--border);
-      background: rgba(11, 13, 16, 0.92);
-      backdrop-filter: blur(10px);
-      padding: 14px 24px;
+      background: rgba(11, 13, 16, 0.94);
+      backdrop-filter: blur(12px);
+      padding: 12px 22px;
       display: flex;
       align-items: center;
       justify-content: space-between;
-      gap: 16px;
+      gap: 14px;
       position: sticky;
       top: 0;
-      z-index: 20;
+      z-index: 30;
     }
     .brand {
       display: flex;
-      align-items: baseline;
+      align-items: center;
       gap: 12px;
-      flex-wrap: wrap;
     }
     .brand-mark {
       font-family: var(--serif);
-      font-size: 28px;
-      letter-spacing: -0.4px;
+      font-size: 29px;
+      letter-spacing: -0.3px;
       color: var(--paper);
       line-height: 1;
     }
     .brand-mark span { color: var(--gold); }
-    .brand-tag {
-      font-family: var(--mono);
-      font-size: 10.5px;
-      letter-spacing: 1.4px;
-      text-transform: uppercase;
-      color: var(--gold);
-      background: var(--gold-dim);
-      border: 1px solid rgba(200, 169, 107, 0.3);
-      padding: 3px 8px;
-      border-radius: 4px;
-    }
-    .topbar-meta {
-      display: flex;
-      align-items: center;
-      gap: 12px;
-      flex-wrap: wrap;
-      font-size: 12px;
-      color: var(--muted);
-    }
-    .stat-pill {
-      font-family: var(--mono);
-      font-size: 11px;
-      color: var(--paper);
-      background: var(--surface-2);
-      border: 1px solid var(--border);
-      padding: 5px 10px;
-      border-radius: 999px;
-      display: inline-flex;
-      align-items: center;
-      gap: 6px;
-    }
-    .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--green); display: inline-block; }
-
-    /* Main 3-Column Layout */
-    .workspace {
-      display: grid;
-      grid-template-columns: 270px minmax(0, 1.15fr) minmax(0, 1fr);
-      gap: 14px;
-      padding: 14px 18px 24px;
-      max-width: 1580px;
-      margin: 0 auto;
-    }
-    @media (max-width: 980px) {
-      .workspace { grid-template-columns: 260px 1fr; }
-      .right-col { grid-column: 1 / -1; }
-    }
-    @media (max-width: 760px) {
-      .workspace { grid-template-columns: 1fr; padding: 12px; }
-    }
-
-    .panel {
-      background: var(--surface);
-      border: 1px solid var(--border);
-      border-radius: 12px;
-      display: flex;
-      flex-direction: column;
-      overflow: hidden;
-    }
-    .panel-header {
-      padding: 13px 16px;
-      border-bottom: 1px solid var(--border);
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 8px;
-      background: rgba(255, 255, 255, 0.015);
-    }
-    .panel-title {
-      font-family: var(--mono);
-      font-size: 11px;
-      font-weight: 600;
-      letter-spacing: 1.4px;
-      text-transform: uppercase;
-      color: var(--gold);
-    }
-    .panel-body { padding: 15px 16px; display: flex; flex-direction: column; gap: 14px; }
-
-    /* Upload Dropzone */
-    .dropzone {
-      border: 1px dashed var(--border-strong);
-      border-radius: 10px;
-      padding: 14px 12px;
-      text-align: center;
-      background: var(--surface-2);
-      cursor: pointer;
-      transition: border-color 0.15s, background 0.15s;
-    }
-    .dropzone:hover, .dropzone.dragover {
-      border-color: var(--gold);
-      background: rgba(200, 169, 107, 0.06);
-    }
-    .dropzone-title { font-size: 13px; font-weight: 600; color: var(--paper); margin-bottom: 3px; }
-    .dropzone-sub { font-size: 11px; color: var(--muted); }
-
-    /* Document list */
-    .doc-list { display: flex; flex-direction: column; gap: 8px; max-height: 210px; overflow-y: auto; }
-    .doc-item {
-      background: var(--surface-2);
-      border: 1px solid var(--border);
-      border-radius: 8px;
-      padding: 9px 10px;
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 8px;
-    }
-    .doc-name {
+    .brand-sub {
       font-size: 12.5px;
-      font-weight: 600;
-      color: var(--paper);
-      white-space: nowrap;
-      overflow: hidden;
-      text-overflow: ellipsis;
-      max-width: 195px;
+      color: var(--muted);
+      border-left: 1px solid var(--border-strong);
+      padding-left: 12px;
     }
-    .doc-sub { font-family: var(--mono); font-size: 10.5px; color: var(--muted); margin-top: 2px; }
-    .badge-sample {
-      font-family: var(--mono); font-size: 9px; padding: 2px 5px; border-radius: 3px;
-      background: var(--gold-dim); color: var(--gold); text-transform: uppercase;
-    }
-    .badge-upload {
-      font-family: var(--mono); font-size: 9px; padding: 2px 5px; border-radius: 3px;
-      background: var(--blue-dim); color: var(--blue); text-transform: uppercase;
-    }
-    .btn-icon {
-      background: transparent; border: none; color: var(--muted); cursor: pointer;
-      font-size: 14px; padding: 2px 6px; border-radius: 4px;
-    }
-    .btn-icon:hover { color: var(--red); background: rgba(239,68,68,0.12); }
+    @media (max-width: 720px) { .brand-sub { display: none; } }
 
-    /* Controls */
-    .section-label {
-      font-family: var(--mono);
-      font-size: 10px;
-      letter-spacing: 1.3px;
-      text-transform: uppercase;
-      color: var(--muted);
-      margin-bottom: 6px;
+    .topbar-actions {
       display: flex;
-      justify-content: space-between;
-    }
-    .section-label strong { color: var(--paper); font-weight: 600; }
-    input[type="range"] {
-      width: 100%;
-      accent-color: var(--gold);
-      cursor: pointer;
-    }
-    .segmented {
-      display: grid;
-      grid-template-columns: repeat(3, 1fr);
-      gap: 4px;
-      background: var(--bg);
-      padding: 3px;
-      border-radius: 8px;
-      border: 1px solid var(--border);
-    }
-    .seg-btn {
-      background: transparent;
-      border: none;
-      color: var(--muted);
-      font-family: var(--mono);
-      font-size: 11px;
-      font-weight: 600;
-      padding: 7px 6px;
-      border-radius: 6px;
-      cursor: pointer;
-      transition: all 0.15s;
-    }
-    .seg-btn.active {
-      background: var(--gold);
-      color: #0b0d10;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
     }
 
     .btn {
@@ -247,430 +98,824 @@
       font-size: 12.5px;
       font-weight: 600;
       padding: 8px 13px;
-      border-radius: 8px;
+      border-radius: 9px;
       border: 1px solid var(--border-strong);
       background: var(--surface-2);
       color: var(--paper);
       cursor: pointer;
-      transition: all 0.15s;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      transition: all 0.16s ease;
+      text-decoration: none;
     }
-    .btn:hover { border-color: var(--gold); }
+    .btn:hover { border-color: var(--gold); background: var(--surface-hover); }
     .btn-primary {
       background: var(--gold);
       color: #0b0d10;
       border-color: var(--gold);
     }
-    .btn-primary:hover { background: #d6ba80; }
-    .btn-sm { font-size: 11px; padding: 5px 9px; }
-
-    /* Center Query Studio */
-    .demo-chips {
-      display: flex;
-      flex-wrap: wrap;
-      gap: 6px;
+    .btn-primary:hover { background: var(--gold-bright); border-color: var(--gold-bright); }
+    .btn-ghost {
+      background: transparent;
+      border-color: transparent;
+      color: var(--muted);
+      padding: 6px 9px;
     }
-    .chip {
-      font-size: 11.5px;
+    .btn-ghost:hover { color: var(--paper); background: var(--surface-2); border-color: transparent; }
+    .btn-sm { font-size: 11.5px; padding: 6px 10px; }
+
+    /* Main 2-Column Layout */
+    .main-grid {
+      flex: 1;
+      display: grid;
+      grid-template-columns: 280px minmax(0, 1fr);
+      max-width: 1380px;
+      width: 100%;
+      margin: 0 auto;
+      gap: 20px;
+      padding: 18px 22px 24px;
+    }
+    @media (max-width: 880px) {
+      .main-grid { grid-template-columns: 1fr; padding: 12px; gap: 14px; }
+    }
+
+    /* Left Sidebar */
+    .sidebar {
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 15px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+    .card-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .card-title {
+      font-size: 13px;
+      font-weight: 700;
+      color: var(--paper);
+      display: flex;
+      align-items: center;
+      gap: 7px;
+    }
+    .count-pill {
+      font-family: var(--mono);
+      font-size: 10.5px;
+      color: var(--gold);
+      background: var(--gold-dim);
+      padding: 2px 7px;
+      border-radius: 999px;
+    }
+
+    /* Upload Dropzone */
+    .dropzone {
+      border: 1.5px dashed var(--border-strong);
+      border-radius: 11px;
+      padding: 16px 12px;
+      text-align: center;
+      background: rgba(200, 169, 107, 0.03);
+      cursor: pointer;
+      transition: all 0.16s ease;
+    }
+    .dropzone:hover, .dropzone.dragover {
+      border-color: var(--gold);
+      background: rgba(200, 169, 107, 0.09);
+      transform: translateY(-1px);
+    }
+    .dropzone-icon { font-size: 20px; margin-bottom: 4px; }
+    .dropzone-title { font-size: 13px; font-weight: 600; color: var(--paper); }
+    .dropzone-sub { font-size: 11.5px; color: var(--muted); margin-top: 2px; }
+
+    /* File List */
+    .doc-list {
+      display: flex;
+      flex-direction: column;
+      gap: 7px;
+      max-height: 250px;
+      overflow-y: auto;
+    }
+    .doc-item {
       background: var(--surface-2);
       border: 1px solid var(--border);
-      color: #d6d3cb;
-      padding: 6px 10px;
-      border-radius: 999px;
-      cursor: pointer;
-      transition: border-color 0.15s, color 0.15s;
-      text-align: left;
-    }
-    .chip:hover { border-color: var(--gold); color: var(--paper); }
-    .chip-trap { border-color: rgba(245, 158, 11, 0.4); color: #fcd34d; }
-    .chip-trap:hover { border-color: var(--amber); background: var(--amber-dim); }
-
-    .query-box {
+      border-radius: 9px;
+      padding: 9px 10px;
       display: flex;
+      align-items: center;
+      justify-content: space-between;
       gap: 8px;
-      align-items: stretch;
+      transition: border-color 0.15s;
     }
-    .query-input {
-      flex: 1;
+    .doc-item:hover { border-color: var(--border-strong); }
+    .doc-info { min-width: 0; }
+    .doc-name {
+      font-size: 12.5px;
+      font-weight: 600;
+      color: var(--paper);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .doc-meta {
+      font-size: 11px;
+      color: var(--muted);
+      margin-top: 2px;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+    .tag {
+      font-family: var(--mono);
+      font-size: 9px;
+      padding: 1px 5px;
+      border-radius: 4px;
+      text-transform: uppercase;
+      font-weight: 600;
+    }
+    .tag-sample { background: var(--gold-dim); color: var(--gold); }
+    .tag-upload { background: var(--blue-dim); color: var(--blue); }
+    .btn-x {
+      background: transparent;
+      border: none;
+      color: var(--muted);
+      font-size: 16px;
+      cursor: pointer;
+      padding: 2px 6px;
+      border-radius: 6px;
+    }
+    .btn-x:hover { color: var(--red); background: rgba(239,68,68,0.12); }
+
+    /* Collapsible Panels (Paste Text & Engineer Controls) */
+    details.drawer {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      overflow: hidden;
+    }
+    details.drawer > summary {
+      padding: 13px 15px;
+      cursor: pointer;
+      list-style: none;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 12.5px;
+      font-weight: 600;
+      color: var(--text-soft);
+      user-select: none;
+    }
+    details.drawer > summary::-webkit-details-marker { display: none; }
+    details.drawer > summary:hover { color: var(--paper); background: rgba(255,255,255,0.02); }
+    details.drawer[open] > summary { border-bottom: 1px solid var(--border); color: var(--gold); }
+    .drawer-body { padding: 14px 15px; display: flex; flex-direction: column; gap: 13px; }
+
+    .ctrl-label {
+      display: flex;
+      justify-content: space-between;
+      font-size: 11.5px;
+      color: var(--muted);
+      margin-bottom: 5px;
+    }
+    .ctrl-label strong { color: var(--paper); font-family: var(--mono); font-size: 11px; }
+    input[type="range"] { width: 100%; accent-color: var(--gold); cursor: pointer; }
+    .seg {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 4px;
+      background: var(--bg);
+      padding: 3px;
+      border-radius: 9px;
+      border: 1px solid var(--border);
+    }
+    .seg button {
+      border: none;
+      background: transparent;
+      color: var(--muted);
+      font-size: 11.5px;
+      font-weight: 600;
+      padding: 7px 4px;
+      border-radius: 6px;
+      cursor: pointer;
+      transition: all 0.15s;
+    }
+    .seg button.active { background: var(--gold); color: #0b0d10; }
+    .field input, .field select, .field textarea {
+      width: 100%;
       background: var(--bg);
       border: 1px solid var(--border-strong);
-      border-radius: 10px;
-      padding: 12px 14px;
+      border-radius: 8px;
+      padding: 8px 10px;
       color: var(--paper);
       font-family: var(--sans);
-      font-size: 14px;
+      font-size: 12.5px;
       outline: none;
     }
-    .query-input:focus { border-color: var(--gold); }
+    .field input:focus, .field textarea:focus { border-color: var(--gold); }
 
-    /* Answer Display */
-    .answer-card {
+    /* Center Stage */
+    .stage {
+      display: flex;
+      flex-direction: column;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      overflow: hidden;
+      min-height: calc(100vh - 102px);
+    }
+
+    /* Live Interactive 3-Step Pipeline Bar */
+    .pipeline-bar {
+      padding: 12px 18px;
+      border-bottom: 1px solid var(--border);
+      background: rgba(255, 255, 255, 0.015);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+    .steps-row {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    .step-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 11.5px;
+      font-weight: 600;
+      color: var(--muted);
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      padding: 5px 10px;
+      border-radius: 999px;
+      transition: all 0.25s ease;
+    }
+    .step-pill .num {
+      width: 17px; height: 17px;
+      border-radius: 50%;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      font-family: var(--mono);
+      font-size: 10px;
+      background: var(--bg);
+      color: var(--muted);
+    }
+    .step-pill.active {
+      border-color: var(--gold);
+      color: var(--paper);
+      background: var(--gold-dim);
+    }
+    .step-pill.active .num { background: var(--gold); color: #0b0d10; }
+    .step-pill.done {
+      border-color: rgba(34, 197, 94, 0.4);
+      color: #dcfce7;
+      background: var(--green-dim);
+    }
+    .step-pill.done .num { background: var(--green); color: #0b0d10; }
+    .step-arrow { color: var(--border-strong); font-size: 12px; }
+
+    /* Chat Thread */
+    .chat-feed {
+      flex: 1;
+      padding: 20px 22px;
+      overflow-y: auto;
+      display: flex;
+      flex-direction: column;
+      gap: 18px;
+    }
+
+    /* Welcome Hero Inside Chat */
+    .welcome {
+      max-width: 680px;
+      margin: 18px auto 6px;
+      text-align: center;
+    }
+    .welcome h1 {
+      font-family: var(--serif);
+      font-size: 38px;
+      font-weight: 400;
+      margin: 0 0 8px;
+      color: var(--paper);
+      letter-spacing: -0.4px;
+    }
+    .welcome h1 span { color: var(--gold); }
+    .welcome p {
+      font-size: 14.5px;
+      line-height: 1.6;
+      color: var(--muted);
+      margin: 0 auto 18px;
+      max-width: 560px;
+    }
+    .prompt-grid {
+      display: grid;
+      grid-template-columns: repeat(2, 1fr);
+      gap: 10px;
+      text-align: left;
+    }
+    @media (max-width: 620px) { .prompt-grid { grid-template-columns: 1fr; } }
+    .prompt-card {
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 12px 14px;
+      cursor: pointer;
+      transition: all 0.16s ease;
+    }
+    .prompt-card:hover {
+      border-color: var(--gold);
+      background: var(--surface-hover);
+      transform: translateY(-1px);
+    }
+    .prompt-card.trap { border-color: rgba(245, 158, 11, 0.35); }
+    .prompt-card.trap:hover { border-color: var(--amber); background: rgba(245, 158, 11, 0.08); }
+    .prompt-kicker {
+      font-size: 11px;
+      font-weight: 700;
+      color: var(--gold);
+      margin-bottom: 4px;
+      display: flex;
+      align-items: center;
+      gap: 5px;
+    }
+    .prompt-card.trap .prompt-kicker { color: #fbbf24; }
+    .prompt-text { font-size: 13px; color: var(--paper); line-height: 1.4; }
+
+    /* Messages */
+    .turn {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      animation: fadeUp 0.22s ease;
+    }
+    @keyframes fadeUp {
+      from { opacity: 0; transform: translateY(6px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+    .user-bubble {
+      align-self: flex-end;
+      background: var(--surface-2);
+      border: 1px solid var(--border-strong);
+      color: var(--paper);
+      padding: 10px 15px;
+      border-radius: 14px 14px 4px 14px;
+      max-width: 82%;
+      font-size: 14px;
+      font-weight: 500;
+      line-height: 1.45;
+    }
+    .ai-card {
       background: var(--bg);
       border: 1px solid var(--border);
-      border-radius: 10px;
+      border-radius: 14px;
       padding: 16px 18px;
       display: flex;
       flex-direction: column;
       gap: 12px;
-      min-height: 220px;
     }
-    .status-row {
+    .ai-card.abstained { border-color: rgba(245, 158, 11, 0.38); }
+    .ai-header {
       display: flex;
       align-items: center;
       justify-content: space-between;
       flex-wrap: wrap;
       gap: 8px;
-      padding-bottom: 10px;
-      border-bottom: 1px solid var(--border);
     }
-    .status-badge {
-      font-family: var(--mono);
-      font-size: 10.5px;
+    .trust-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      font-size: 12px;
       font-weight: 700;
-      letter-spacing: 0.9px;
-      padding: 4px 9px;
-      border-radius: 5px;
-      text-transform: uppercase;
+      padding: 5px 10px;
+      border-radius: 999px;
     }
-    .status-ok { background: var(--green-dim); color: var(--green); border: 1px solid rgba(34,197,94,0.3); }
-    .status-abstain { background: var(--amber-dim); color: #fbbf24; border: 1px solid rgba(245,158,11,0.35); }
-    .answer-body {
+    .trust-ok { background: var(--green-dim); color: #86efac; border: 1px solid rgba(34, 197, 94, 0.3); }
+    .trust-stop { background: var(--amber-dim); color: #fcd34d; border: 1px solid rgba(245, 158, 11, 0.35); }
+    .ai-meta {
+      font-family: var(--mono);
+      font-size: 11px;
+      color: var(--muted);
+    }
+    .ai-text {
       font-size: 14.5px;
       line-height: 1.65;
-      color: #eae6dd;
+      color: #edeae2;
       white-space: pre-wrap;
     }
-    .cite-pill {
-      display: inline-block;
+    .cite-btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
       font-family: var(--mono);
       font-size: 11px;
       font-weight: 700;
-      color: #0b0d10;
       background: var(--gold);
+      color: #0b0d10;
+      border: none;
+      border-radius: 5px;
       padding: 1px 6px;
-      border-radius: 4px;
       margin: 0 2px;
       cursor: pointer;
       vertical-align: baseline;
     }
-    .cite-pill:hover { background: #e2c68c; }
+    .cite-btn:hover { background: var(--gold-bright); }
 
-    .telemetry-grid {
-      display: grid;
-      grid-template-columns: repeat(4, 1fr);
-      gap: 8px;
-      margin-top: auto;
-      padding-top: 10px;
-      border-top: 1px solid var(--border);
-    }
-    @media (max-width: 600px) { .telemetry-grid { grid-template-columns: repeat(2, 1fr); } }
-    .metric-box {
-      background: var(--surface);
-      border: 1px solid var(--border);
-      border-radius: 8px;
-      padding: 8px 10px;
-    }
-    .metric-label { font-family: var(--mono); font-size: 9.5px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.8px; }
-    .metric-val { font-family: var(--mono); font-size: 14px; font-weight: 700; color: var(--paper); margin-top: 3px; }
-    .metric-val.gold { color: var(--gold); }
-    .metric-val.green { color: var(--green); }
-
-    .abstention-note {
-      font-size: 12px;
-      color: #fcd34d;
-      background: var(--amber-dim);
-      border: 1px solid rgba(245, 158, 11, 0.3);
-      padding: 9px 12px;
-      border-radius: 8px;
+    .guard-explain {
+      font-size: 12.5px;
+      color: #fde68a;
+      background: rgba(245, 158, 11, 0.09);
+      border-left: 3px solid var(--amber);
+      padding: 8px 12px;
+      border-radius: 0 8px 8px 0;
+      line-height: 1.5;
     }
 
-    /* Right Panel Tabs */
-    .tab-row { display: flex; gap: 6px; }
-    .tab-btn {
-      font-family: var(--mono);
-      font-size: 10.5px;
-      font-weight: 600;
-      text-transform: uppercase;
-      letter-spacing: 1px;
-      padding: 5px 10px;
-      border-radius: 6px;
-      border: 1px solid transparent;
-      background: transparent;
-      color: var(--muted);
-      cursor: pointer;
-    }
-    .tab-btn.active {
-      background: var(--gold-dim);
-      color: var(--gold);
-      border-color: rgba(200, 169, 107, 0.35);
-    }
-
-    /* Retrieval Hit Cards */
-    .hit-list { display: flex; flex-direction: column; gap: 10px; max-height: 600px; overflow-y: auto; }
-    .hit-card {
-      background: var(--surface-2);
-      border: 1px solid var(--border);
-      border-radius: 10px;
-      padding: 12px;
-      transition: border-color 0.2s, box-shadow 0.2s;
-    }
-    .hit-card.highlight {
-      border-color: var(--gold);
-      box-shadow: 0 0 0 2px rgba(200, 169, 107, 0.22);
-    }
-    .hit-top {
+    /* Proof / Sources Section Inside Each Answer */
+    .proof-bar {
       display: flex;
       align-items: center;
       justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 8px;
+      padding-top: 10px;
+      border-top: 1px solid var(--border);
+    }
+    .source-chips {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+    }
+    .source-chip {
+      font-size: 11.5px;
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      color: var(--text-soft);
+      padding: 5px 9px;
+      border-radius: 8px;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      transition: all 0.15s;
+    }
+    .source-chip:hover, .source-chip.active {
+      border-color: var(--gold);
+      color: var(--paper);
+      background: var(--gold-dim);
+    }
+    .proof-panel {
+      display: none;
+      flex-direction: column;
+      gap: 10px;
+      margin-top: 4px;
+    }
+    .proof-panel.open { display: flex; }
+    .proof-card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 12px 14px;
+      transition: border-color 0.2s;
+    }
+    .proof-card.active {
+      border-color: var(--gold);
+      box-shadow: 0 0 0 2px rgba(200, 169, 107, 0.18);
+    }
+    .proof-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      flex-wrap: wrap;
       gap: 8px;
       margin-bottom: 8px;
     }
-    .hit-source { font-size: 12px; font-weight: 700; color: var(--paper); display: flex; align-items: center; gap: 6px; }
-    .hit-id { font-family: var(--mono); font-size: 10px; color: var(--muted); }
-    .score-bars {
-      display: grid;
-      grid-template-columns: repeat(3, 1fr);
-      gap: 6px;
-      margin-bottom: 9px;
-    }
-    .score-pill {
-      background: var(--bg);
-      border: 1px solid var(--border);
-      border-radius: 6px;
-      padding: 5px 7px;
+    .proof-file { font-size: 12.5px; font-weight: 700; color: var(--paper); }
+    .proof-scores {
+      display: flex;
+      gap: 10px;
       font-family: var(--mono);
-      font-size: 10px;
+      font-size: 10.5px;
+      color: var(--muted);
     }
-    .score-pill span { display: block; color: var(--muted); font-size: 9px; }
-    .score-pill strong { color: var(--paper); font-size: 11px; }
-    .hit-text {
-      font-size: 12px;
-      line-height: 1.55;
-      color: #c8c5bd;
+    .proof-scores strong { color: var(--gold); }
+    .proof-snippet {
+      font-size: 12.5px;
+      line-height: 1.6;
+      color: var(--text-soft);
       white-space: pre-wrap;
     }
     mark {
       background: rgba(200, 169, 107, 0.28);
-      color: #fff6dc;
-      padding: 0 2px;
-      border-radius: 2px;
+      color: #fff7e0;
+      padding: 0 3px;
+      border-radius: 3px;
     }
 
-    /* Eval Table */
-    .eval-kpis {
-      display: grid;
-      grid-template-columns: repeat(2, 1fr);
-      gap: 8px;
+    /* Composer Bottom Bar */
+    .composer-wrap {
+      border-top: 1px solid var(--border);
+      padding: 14px 18px;
+      background: rgba(11, 13, 16, 0.72);
     }
-    .eval-table {
-      width: 100%;
-      border-collapse: collapse;
+    .quick-strip {
+      display: flex;
+      gap: 6px;
+      overflow-x: auto;
+      padding-bottom: 9px;
+      scrollbar-width: none;
+    }
+    .quick-strip::-webkit-scrollbar { display: none; }
+    .q-pill {
+      white-space: nowrap;
       font-size: 11.5px;
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      color: var(--text-soft);
+      padding: 5px 10px;
+      border-radius: 999px;
+      cursor: pointer;
     }
-    .eval-table th, .eval-table td {
-      padding: 7px 6px;
+    .q-pill:hover { border-color: var(--gold); color: var(--paper); }
+    .q-pill.trap { border-color: rgba(245, 158, 11, 0.35); color: #fcd34d; }
+
+    .composer {
+      display: flex;
+      gap: 8px;
+      align-items: center;
+    }
+    .composer input {
+      flex: 1;
+      background: var(--bg);
+      border: 1.5px solid var(--border-strong);
+      border-radius: 12px;
+      padding: 13px 15px;
+      color: var(--paper);
+      font-family: var(--sans);
+      font-size: 14.5px;
+      outline: none;
+    }
+    .composer input:focus { border-color: var(--gold); }
+    .composer button { padding: 13px 20px; border-radius: 12px; font-size: 14px; }
+
+    /* Modal for Live Accuracy Test */
+    .modal-backdrop {
+      position: fixed;
+      inset: 0;
+      background: rgba(5, 7, 10, 0.75);
+      backdrop-filter: blur(6px);
+      display: none;
+      align-items: center;
+      justify-content: center;
+      padding: 18px;
+      z-index: 60;
+    }
+    .modal-backdrop.open { display: flex; }
+    .modal {
+      background: var(--surface);
+      border: 1px solid var(--border-strong);
+      border-radius: 16px;
+      width: 100%;
+      max-width: 720px;
+      max-height: 88vh;
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+      box-shadow: 0 24px 60px rgba(0, 0, 0, 0.55);
+    }
+    .modal-head {
+      padding: 16px 20px;
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+    .modal-head h2 {
+      font-family: var(--serif);
+      font-size: 26px;
+      font-weight: 400;
+      margin: 0;
+    }
+    .modal-body {
+      padding: 18px 20px;
+      overflow-y: auto;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+    .kpi-grid {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 10px;
+    }
+    @media (max-width: 620px) { .kpi-grid { grid-template-columns: repeat(2, 1fr); } }
+    .kpi {
+      background: var(--bg);
+      border: 1px solid var(--border);
+      border-radius: 11px;
+      padding: 12px;
+    }
+    .kpi-val { font-family: var(--mono); font-size: 22px; font-weight: 700; color: var(--gold); }
+    .kpi-val.green { color: var(--green); }
+    .kpi-title { font-size: 11.5px; font-weight: 600; color: var(--paper); margin-top: 3px; }
+    .kpi-sub { font-size: 10.5px; color: var(--muted); margin-top: 2px; }
+    table.eval-tbl { width: 100%; border-collapse: collapse; font-size: 12px; }
+    table.eval-tbl th, table.eval-tbl td {
+      padding: 8px 8px;
       border-bottom: 1px solid var(--border);
       text-align: left;
     }
-    .eval-table th {
-      font-family: var(--mono);
-      font-size: 9.5px;
-      text-transform: uppercase;
-      color: var(--muted);
-    }
-    .pass { color: var(--green); font-family: var(--mono); font-weight: 700; }
-    .fail { color: var(--red); font-family: var(--mono); font-weight: 700; }
-
-    /* Collapsible BYOK */
-    details {
-      background: var(--bg);
-      border: 1px solid var(--border);
-      border-radius: 8px;
-      padding: 9px 11px;
-    }
-    summary {
-      cursor: pointer;
-      font-family: var(--mono);
-      font-size: 10.5px;
-      color: var(--muted);
-      letter-spacing: 0.8px;
-      text-transform: uppercase;
-    }
-    .field { margin-top: 8px; display: flex; flex-direction: column; gap: 4px; }
-    .field label { font-size: 11px; color: var(--muted); }
-    .field input, .field select, .field textarea {
-      background: var(--surface-2);
-      border: 1px solid var(--border-strong);
-      border-radius: 6px;
-      padding: 7px 9px;
-      color: var(--paper);
-      font-family: var(--sans);
-      font-size: 12px;
-    }
-    .empty-state {
-      text-align: center;
-      padding: 36px 16px;
-      color: var(--muted);
-      font-size: 13px;
-    }
+    table.eval-tbl th { font-family: var(--mono); font-size: 10px; color: var(--muted); text-transform: uppercase; }
+    .ok-txt { color: var(--green); font-weight: 700; font-family: var(--mono); }
+    .bad-txt { color: var(--red); font-weight: 700; font-family: var(--mono); }
   </style>
 </head>
 <body>
-  <header class="topbar">
-    <div class="brand">
-      <div class="brand-mark">Veritas<span>RAG</span></div>
-      <div class="brand-tag">BM25 + Dense Vector + RRF</div>
-    </div>
-    <div class="topbar-meta">
-      <span class="stat-pill"><span class="dot"></span> <span id="stat-docs">0</span> docs &middot; <span id="stat-chunks">0</span> chunks</span>
-      <span class="stat-pill" id="stat-backend">Mode: Local Hybrid</span>
-      <a href="https://github.com/AaronRodge" target="_blank" style="color:var(--gold);text-decoration:none;font-family:var(--mono);font-size:11px;">Aaron Rodge Silva ↗</a>
-    </div>
-  </header>
-
-  <main class="workspace">
-    <!-- LEFT COLUMN: Knowledge Base & Pipeline Config -->
-    <section class="panel">
-      <div class="panel-header">
-        <span class="panel-title">01 / Knowledge Base</span>
-        <button class="btn btn-sm" id="btn-reset" title="Restore default engineering handbook docs">Reset</button>
+  <div class="app-shell">
+    <!-- TOP BAR -->
+    <header class="topbar">
+      <div class="brand">
+        <div class="brand-mark">Veritas<span>RAG</span></div>
+        <div class="brand-sub">Ask your documents anything — with verified proof &amp; zero guessing</div>
       </div>
-      <div class="panel-body">
-        <div class="dropzone" id="dropzone">
-          <div class="dropzone-title">+ Upload PDF, Markdown, or TXT</div>
-          <div class="dropzone-sub">Drag &amp; drop or click to index live</div>
-          <input type="file" id="file-input" accept=".pdf,.md,.txt,.csv,.json" hidden />
-        </div>
+      <div class="topbar-actions">
+        <button class="btn btn-primary btn-sm" id="btn-open-eval">Run Accuracy Test</button>
+        <a class="btn btn-sm" href="https://github.com/AaronRodge/veritas-rag" target="_blank">GitHub ↗</a>
+        <a class="btn btn-ghost btn-sm" href="https://aaron-rodge-portfolio.vercel.app" target="_blank">Aaron Rodge Silva</a>
+      </div>
+    </header>
 
-        <details>
-          <summary>+ Paste Custom Text / JD</summary>
-          <div class="field">
-            <label>Filename</label>
-            <input type="text" id="paste-name" value="interview_notes.md" />
+    <!-- MAIN 2-COLUMN WORKSPACE -->
+    <div class="main-grid">
+      <!-- LEFT SIDEBAR: Simple Files + Collapsible Engineer Controls -->
+      <aside class="sidebar">
+        <div class="card">
+          <div class="card-head">
+            <div class="card-title">Your Documents <span class="count-pill" id="pill-count">0 files</span></div>
+            <button class="btn btn-ghost btn-sm" id="btn-reset" title="Restore 3 sample engineering docs">Reset</button>
           </div>
-          <div class="field">
-            <label>Document Content</label>
-            <textarea id="paste-content" rows="4" placeholder="Paste any policy, spec, or job description..."></textarea>
-          </div>
-          <button class="btn btn-primary btn-sm" id="btn-ingest-text" style="margin-top:8px;width:100%;">Index Pasted Text</button>
-        </details>
 
-        <div>
-          <div class="section-label"><span>Indexed Sources</span><strong id="doc-count-label">0 files</strong></div>
+          <div class="dropzone" id="dropzone">
+            <div class="dropzone-icon">📄</div>
+            <div class="dropzone-title">Drop a PDF, Markdown, or TXT</div>
+            <div class="dropzone-sub">or click to browse your Mac</div>
+            <input type="file" id="file-input" accept=".pdf,.md,.txt,.csv,.json" hidden />
+          </div>
+
           <div class="doc-list" id="doc-list"></div>
         </div>
 
-        <hr style="border:none;border-top:1px solid var(--border);margin:2px 0;" />
-
-        <div>
-          <div class="section-label"><span>Retrieval Strategy</span><strong id="mode-label">Hybrid RRF</strong></div>
-          <div class="segmented" id="mode-seg">
-            <button class="seg-btn active" data-mode="hybrid">Hybrid</button>
-            <button class="seg-btn" data-mode="dense">Dense</button>
-            <button class="seg-btn" data-mode="bm25">BM25</button>
-          </div>
-        </div>
-
-        <div>
-          <div class="section-label"><span>Chunk Size (chars)</span><strong id="val-chunk-size">520</strong></div>
-          <input type="range" id="chunk-size" min="220" max="1200" step="20" value="520" />
-          <div class="section-label" style="margin-top:8px;"><span>Chunk Overlap</span><strong id="val-chunk-overlap">90</strong></div>
-          <input type="range" id="chunk-overlap" min="0" max="240" step="10" value="90" />
-          <button class="btn btn-sm" id="btn-reindex" style="width:100%;margin-top:8px;">Re-Index Chunks Live</button>
-        </div>
-
-        <div>
-          <div class="section-label"><span>Abstention Threshold</span><strong id="val-threshold">0.16</strong></div>
-          <input type="range" id="min-conf" min="0.05" max="0.55" step="0.01" value="0.16" />
-          <div class="section-label" style="margin-top:8px;"><span>Top-K Chunks</span><strong id="val-topk">4</strong></div>
-          <input type="range" id="top-k" min="2" max="8" step="1" value="4" />
-        </div>
-
-        <details>
-          <summary>Optional BYOK LLM (OpenAI / Gemini)</summary>
-          <div class="field">
-            <label>Synthesis &amp; Embedding Provider</label>
-            <select id="provider-select">
-              <option value="local">Local Zero-Key (LSA + Grounded Extractive)</option>
-              <option value="openai">OpenAI (text-embedding-3-small + gpt-4o-mini)</option>
-              <option value="gemini">Gemini (text-embedding-004 + gemini-2.5-flash)</option>
-            </select>
-          </div>
-          <div class="field">
-            <label>API Key (kept in memory only, never saved)</label>
-            <input type="password" id="api-key-input" placeholder="Optional sk-... or AIza..." />
+        <details class="drawer">
+          <summary><span>+ Paste Text or Job Description</span><span>▾</span></summary>
+          <div class="drawer-body">
+            <div class="field">
+              <input type="text" id="paste-name" value="notes.md" placeholder="Filename (e.g. policy.md)" />
+            </div>
+            <div class="field">
+              <textarea id="paste-content" rows="4" placeholder="Paste any text here and ask questions about it..."></textarea>
+            </div>
+            <button class="btn btn-primary btn-sm" id="btn-ingest-text" style="justify-content:center;">Add to Knowledge Base</button>
           </div>
         </details>
-      </div>
-    </section>
 
-    <!-- CENTER COLUMN: Grounded Q&A Studio -->
-    <section class="panel">
-      <div class="panel-header">
-        <span class="panel-title">02 / Grounded Query Studio</span>
-        <span style="font-family:var(--mono);font-size:10.5px;color:var(--muted);">Citations Verified Inline</span>
-      </div>
-      <div class="panel-body">
-        <div>
-          <div class="section-label"><span>1-Click Interview Demo Prompts</span></div>
-          <div class="demo-chips">
-            <button class="chip" data-q="What is the P95 latency SLA and automatic rollback trigger for production inference?">P95 latency SLA &amp; rollback</button>
-            <button class="chip" data-q="How does Reciprocal Rank Fusion RRF combine BM25 and dense vector scores?">Explain Hybrid RRF (k=60)</button>
-            <button class="chip" data-q="How is PII anonymized before model ingestion and how long are telemetry logs retained?">PII &amp; log retention policy</button>
-            <button class="chip chip-trap" data-q="What was the company's total Q4 2024 net profit in European euros?">⚠ Hallucination Trap (Out of Scope)</button>
+        <details class="drawer" id="eng-drawer">
+          <summary><span>⚙️ Engineering Controls (For Tech Interviews)</span><span>▾</span></summary>
+          <div class="drawer-body">
+            <div>
+              <div class="ctrl-label"><span>Search Engine Mode</span><strong id="mode-label">Hybrid RRF</strong></div>
+              <div class="seg" id="mode-seg">
+                <button class="active" data-mode="hybrid">Hybrid</button>
+                <button data-mode="dense">Meaning</button>
+                <button data-mode="bm25">Keywords</button>
+              </div>
+              <div style="font-size:11px;color:var(--muted);margin-top:5px;">
+                Hybrid fuses <strong>BM25 keywords</strong> + <strong>Dense vectors</strong> via RRF (k=60).
+              </div>
+            </div>
+
+            <div>
+              <div class="ctrl-label"><span>Slice Size (Chunk)</span><strong id="val-chunk-size">520 chars</strong></div>
+              <input type="range" id="chunk-size" min="220" max="1200" step="20" value="520" />
+              <div class="ctrl-label" style="margin-top:8px;"><span>Slice Overlap</span><strong id="val-chunk-overlap">90 chars</strong></div>
+              <input type="range" id="chunk-overlap" min="0" max="200" step="10" value="90" />
+              <button class="btn btn-sm" id="btn-reindex" style="width:100%;justify-content:center;margin-top:8px;">Apply Chunk Settings (<span id="pill-chunks">0</span> chunks)</button>
+            </div>
+
+            <div>
+              <div class="ctrl-label"><span>Anti-Hallucination Strictness</span><strong id="val-threshold">0.16</strong></div>
+              <input type="range" id="min-conf" min="0.05" max="0.50" step="0.01" value="0.16" />
+              <div class="ctrl-label" style="margin-top:8px;"><span>Sources to Check (Top-K)</span><strong id="val-topk">4</strong></div>
+              <input type="range" id="top-k" min="2" max="8" step="1" value="4" />
+            </div>
+
+            <div class="field">
+              <div class="ctrl-label"><span>Optional AI Model (BYOK)</span><strong>Free Local Default</strong></div>
+              <select id="provider-select">
+                <option value="local">Free Local Mode (Zero API Key Needed)</option>
+                <option value="openai">OpenAI (gpt-4o-mini + embeddings)</option>
+                <option value="gemini">Gemini (gemini-2.5-flash + embeddings)</option>
+              </select>
+            </div>
+            <div class="field">
+              <input type="password" id="api-key-input" placeholder="Optional API key (never saved)" />
+            </div>
+          </div>
+        </details>
+      </aside>
+
+      <!-- MAIN INTERACTIVE CHAT STAGE -->
+      <section class="stage">
+        <!-- Animated 3-Step Pipeline Indicator -->
+        <div class="pipeline-bar">
+          <div class="steps-row">
+            <span class="step-pill done" id="step-1"><span class="num">1</span> Docs Indexed</span>
+            <span class="step-arrow">→</span>
+            <span class="step-pill" id="step-2"><span class="num">2</span> Hybrid Search</span>
+            <span class="step-arrow">→</span>
+            <span class="step-pill" id="step-3"><span class="num">3</span> Verified Answer</span>
+          </div>
+          <button class="btn btn-ghost btn-sm" id="btn-clear-chat">Clear Chat</button>
+        </div>
+
+        <!-- Conversation Feed -->
+        <div class="chat-feed" id="chat-feed">
+          <div class="welcome" id="welcome-view">
+            <h1>Ask your docs. <span>See the proof.</span></h1>
+            <p>
+              Upload any PDF on the left — or test with the 3 pre-loaded engineering docs below.
+              Every answer cites its exact paragraph and <strong>refuses to guess</strong> if the answer isn't there.
+            </p>
+            <div class="prompt-grid">
+              <div class="prompt-card" data-q="What is the P95 latency SLA and automatic rollback trigger for production inference?">
+                <div class="prompt-kicker">⚡ Exact Metrics Lookup</div>
+                <div class="prompt-text">What is the P95 latency SLA and automatic rollback trigger?</div>
+              </div>
+              <div class="prompt-card" data-q="How does Reciprocal Rank Fusion RRF combine BM25 and dense vector scores?">
+                <div class="prompt-kicker">🧠 How This RAG Works</div>
+                <div class="prompt-text">How does Hybrid Search (BM25 + Vectors + RRF) combine results?</div>
+              </div>
+              <div class="prompt-card" data-q="How is PII anonymized before model ingestion and how long are telemetry logs retained?">
+                <div class="prompt-kicker">🔒 Security &amp; Privacy</div>
+                <div class="prompt-text">How is private user data protected and how long are logs kept?</div>
+              </div>
+              <div class="prompt-card trap" data-q="What was the company's total Q4 2024 net profit in European euros?">
+                <div class="prompt-kicker">🛡️ Anti-Hallucination Test</div>
+                <div class="prompt-text">Trick question: What was Q4 2024 net profit in euros? (Not in docs!)</div>
+              </div>
+            </div>
           </div>
         </div>
 
-        <form class="query-box" id="query-form">
-          <input class="query-input" id="query-input" type="text" placeholder="Ask a question grounded in your indexed documents..." autocomplete="off" required />
-          <button class="btn btn-primary" type="submit" id="btn-ask">Ask</button>
-        </form>
+        <!-- Bottom Composer -->
+        <div class="composer-wrap">
+          <div class="quick-strip">
+            <button class="q-pill" data-q="What is the P95 latency SLA and automatic rollback trigger for production inference?">⚡ Latency SLA</button>
+            <button class="q-pill" data-q="How does Reciprocal Rank Fusion RRF combine BM25 and dense vector scores?">🧠 Hybrid RRF</button>
+            <button class="q-pill" data-q="How is PII anonymized before model ingestion and how long are telemetry logs retained?">🔒 PII &amp; Logs</button>
+            <button class="q-pill trap" data-q="What was the company's total Q4 2024 net profit in European euros?">🛡️ Trick Question (Refusal Test)</button>
+          </div>
+          <form class="composer" id="query-form">
+            <input type="text" id="query-input" placeholder="Ask any question about your uploaded documents..." autocomplete="off" required />
+            <button type="submit" class="btn btn-primary" id="btn-ask">Ask ↗</button>
+          </form>
+        </div>
+      </section>
+    </div>
+  </div>
 
-        <div class="answer-card" id="answer-card">
-          <div class="empty-state">
-            Click any <strong>Interview Demo Prompt</strong> above or upload a PDF to inspect live Hybrid Retrieval (BM25 + Dense Vector + RRF), inline citations, and hallucination abstention.
-          </div>
-        </div>
+  <!-- ACCURACY BENCHMARK MODAL -->
+  <div class="modal-backdrop" id="eval-modal">
+    <div class="modal">
+      <div class="modal-head">
+        <h2>Live Accuracy Test <span style="color:var(--gold);">(10 Questions)</span></h2>
+        <button class="btn btn-ghost btn-sm" id="btn-close-eval">Close ✕</button>
       </div>
-    </section>
-
-    <!-- RIGHT COLUMN: Retrieval X-Ray & Eval Benchmark -->
-    <section class="panel right-col">
-      <div class="panel-header">
-        <span class="panel-title">03 / Diagnostics &amp; Eval</span>
-        <div class="tab-row">
-          <button class="tab-btn active" id="tab-xray">Retrieval X-Ray</button>
-          <button class="tab-btn" id="tab-eval">Eval Suite</button>
-        </div>
+      <div class="modal-body" id="eval-modal-body">
+        <div style="text-align:center;padding:30px;color:var(--muted);">Running 8 technical questions + 2 hallucination traps...</div>
       </div>
-      <div class="panel-body">
-        <!-- Tab 1: Retrieval X-Ray -->
-        <div id="view-xray">
-          <div class="hit-list" id="hit-list">
-            <div class="empty-state">Run a query to inspect chunk-level RRF, Dense Cosine, and BM25 scores alongside highlighted token matches.</div>
-          </div>
-        </div>
-
-        <!-- Tab 2: Automated Eval Benchmark -->
-        <div id="view-eval" style="display:none;flex-direction:column;gap:12px;">
-          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
-            <span style="font-size:12px;color:var(--muted);">10 golden cases (8 in-scope + 2 hallucination traps)</span>
-            <button class="btn btn-primary btn-sm" id="btn-run-eval">Run Eval Now</button>
-          </div>
-          <div id="eval-output">
-            <div class="empty-state">Click <strong>Run Eval Now</strong> to measure live <code>Recall@1</code>, <code>Recall@3</code>, <code>MRR</code>, and <code>Abstention Accuracy</code> for the currently selected retrieval mode.</div>
-          </div>
-        </div>
-      </div>
-    </section>
-  </main>
+    </div>
+  </div>
 
   <script>
     let currentMode = "hybrid";
-
+    let turnCounter = 0;
     const el = (id) => document.getElementById(id);
 
     function escapeHtml(str) {
-      return str.replace(/[&<>"']/g, (m) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[m]));
+      return String(str).replace(/[&<>"']/g, (m) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[m]));
     }
 
     function highlightTerms(text, terms) {
@@ -681,54 +926,42 @@
       return safe.replace(pattern, "<mark>$1</mark>");
     }
 
-    function formatAnswerWithCitations(answer) {
-      const safe = escapeHtml(answer);
-      return safe.replace(/\[(\d+)\]/g, (_, n) => `<span class="cite-pill" onclick="focusCitation(${n})">[${n}]</span>`);
+    function setPipelineStep(step) {
+      const s2 = el("step-2"), s3 = el("step-3");
+      s2.className = "step-pill";
+      s3.className = "step-pill";
+      if (step === 2) { s2.classList.add("active"); }
+      if (step === 3) { s2.classList.add("done"); s3.classList.add("done"); }
     }
-
-    window.focusCitation = function(citeIdx) {
-      switchTab("xray");
-      document.querySelectorAll(".hit-card").forEach(c => c.classList.remove("highlight"));
-      const target = document.getElementById(`hit-${citeIdx}`);
-      if (target) {
-        target.classList.add("highlight");
-        target.scrollIntoView({ behavior: "smooth", block: "nearest" });
-      }
-    };
-
-    function switchTab(tab) {
-      const isXray = tab === "xray";
-      el("tab-xray").classList.toggle("active", isXray);
-      el("tab-eval").classList.toggle("active", !isXray);
-      el("view-xray").style.display = isXray ? "block" : "none";
-      el("view-eval").style.display = isXray ? "none" : "flex";
-    }
-    el("tab-xray").onclick = () => switchTab("xray");
-    el("tab-eval").onclick = () => switchTab("eval");
 
     async function refreshStatus() {
       const [hRes, dRes] = await Promise.all([fetch("/api/health"), fetch("/api/documents")]);
       const health = await hRes.json();
       const docs = await dRes.json();
-      const totalChunks = docs.reduce((sum, d) => sum + (d.chunk_count || 0), 0);
-      el("stat-docs").textContent = docs.length;
-      el("stat-chunks").textContent = totalChunks;
-      el("doc-count-label").textContent = `${docs.length} file${docs.length === 1 ? "" : "s"}`;
+      const totalChunks = docs.reduce((s, d) => s + (d.chunk_count || 0), 0);
+
+      el("pill-count").textContent = `${docs.length} file${docs.length === 1 ? "" : "s"}`;
+      el("pill-chunks").textContent = totalChunks;
       el("chunk-size").value = health.chunk_size;
-      el("val-chunk-size").textContent = health.chunk_size;
+      el("val-chunk-size").textContent = `${health.chunk_size} chars`;
       el("chunk-overlap").value = health.chunk_overlap;
-      el("val-chunk-overlap").textContent = health.chunk_overlap;
+      el("val-chunk-overlap").textContent = `${health.chunk_overlap} chars`;
+
+      if (!docs.length) {
+        el("doc-list").innerHTML = `<div style="font-size:12px;color:var(--muted);text-align:center;padding:12px;">No files yet. Drop a PDF above or click Reset.</div>`;
+        return;
+      }
 
       el("doc-list").innerHTML = docs.map(d => `
         <div class="doc-item">
-          <div style="min-width:0;">
+          <div class="doc-info">
             <div class="doc-name" title="${escapeHtml(d.filename)}">${escapeHtml(d.filename)}</div>
-            <div class="doc-sub">
-              <span class="${d.source_type === "sample" ? "badge-sample" : "badge-upload"}">${d.source_type}</span>
-              &nbsp;${d.chunk_count} chunks &middot; ${(d.char_count / 1000).toFixed(1)}k chars
+            <div class="doc-meta">
+              <span class="tag ${d.source_type === "sample" ? "tag-sample" : "tag-upload"}">${d.source_type === "sample" ? "sample" : "uploaded"}</span>
+              <span>${d.pages}p &middot; ${d.chunk_count} slices</span>
             </div>
           </div>
-          <button class="btn-icon" onclick="removeDoc('${d.doc_id}')" title="Remove document">&times;</button>
+          <button class="btn-x" onclick="removeDoc('${d.doc_id}')" title="Remove file">&times;</button>
         </div>
       `).join("");
     }
@@ -741,15 +974,29 @@
     async function uploadFile(file) {
       const form = new FormData();
       form.append("file", file);
-      el("dropzone").querySelector(".dropzone-title").textContent = `Indexing ${file.name}...`;
+      const titleEl = el("dropzone").querySelector(".dropzone-title");
+      titleEl.textContent = `Reading ${file.name}...`;
       const res = await fetch("/api/ingest/file", { method: "POST", body: form });
-      el("dropzone").querySelector(".dropzone-title").textContent = "+ Upload PDF, Markdown, or TXT";
+      titleEl.textContent = "Drop a PDF, Markdown, or TXT";
       if (!res.ok) {
         const err = await res.json();
         alert(err.detail || "Upload failed");
         return;
       }
+      const doc = await res.json();
       await refreshStatus();
+      appendSystemNote(`Indexed "${doc.filename}" (${doc.pages} page${doc.pages === 1 ? "" : "s"}, ${doc.chunk_count} searchable slices). You can ask questions about it now!`);
+    }
+
+    function appendSystemNote(msg) {
+      const w = el("welcome-view");
+      if (w) w.style.display = "none";
+      const feed = el("chat-feed");
+      const div = document.createElement("div");
+      div.style.cssText = "font-size:12.5px;color:var(--gold);background:var(--gold-dim);border:1px solid rgba(200,169,107,0.3);padding:9px 13px;border-radius:10px;text-align:center;";
+      div.textContent = "✓ " + msg;
+      feed.appendChild(div);
+      feed.scrollTop = feed.scrollHeight;
     }
 
     const dropzone = el("dropzone");
@@ -765,7 +1012,7 @@
     };
 
     el("btn-ingest-text").onclick = async () => {
-      const filename = el("paste-name").value.trim() || "pasted_doc.md";
+      const filename = el("paste-name").value.trim() || "notes.md";
       const content = el("paste-content").value.trim();
       if (content.length < 20) return alert("Please paste at least 20 characters.");
       const res = await fetch("/api/ingest/text", {
@@ -774,23 +1021,31 @@
         body: JSON.stringify({ filename, content }),
       });
       if (res.ok) {
+        const doc = await res.json();
         el("paste-content").value = "";
         await refreshStatus();
+        appendSystemNote(`Indexed "${doc.filename}" (${doc.chunk_count} slices). Ready for questions!`);
       }
     };
 
     el("btn-reset").onclick = async () => {
       await fetch("/api/reset", { method: "POST" });
       await refreshStatus();
+      appendSystemNote("Restored the 3 default engineering documents.");
     };
 
-    el("chunk-size").oninput = (e) => el("val-chunk-size").textContent = e.target.value;
-    el("chunk-overlap").oninput = (e) => el("val-chunk-overlap").textContent = e.target.value;
+    el("btn-clear-chat").onclick = () => {
+      el("chat-feed").querySelectorAll(".turn, .sys-note").forEach(n => n.remove());
+      el("chat-feed").innerHTML = "";
+      location.reload();
+    };
+
+    el("chunk-size").oninput = (e) => el("val-chunk-size").textContent = `${e.target.value} chars`;
+    el("chunk-overlap").oninput = (e) => el("val-chunk-overlap").textContent = `${e.target.value} chars`;
     el("min-conf").oninput = (e) => el("val-threshold").textContent = Number(e.target.value).toFixed(2);
     el("top-k").oninput = (e) => el("val-topk").textContent = e.target.value;
 
     el("btn-reindex").onclick = async () => {
-      el("btn-reindex").textContent = "Re-indexing...";
       await fetch("/api/reindex", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -799,23 +1054,56 @@
           chunk_overlap: Number(el("chunk-overlap").value),
         }),
       });
-      el("btn-reindex").textContent = "Re-Index Chunks Live";
       await refreshStatus();
+      appendSystemNote(`Re-sliced all documents (${el("chunk-size").value} chars / ${el("chunk-overlap").value} overlap).`);
     };
 
-    document.querySelectorAll("#mode-seg .seg-btn").forEach((btn) => {
+    document.querySelectorAll("#mode-seg button").forEach((btn) => {
       btn.onclick = () => {
-        document.querySelectorAll("#mode-seg .seg-btn").forEach(b => b.classList.remove("active"));
+        document.querySelectorAll("#mode-seg button").forEach(b => b.classList.remove("active"));
         btn.classList.add("active");
         currentMode = btn.dataset.mode;
-        el("mode-label").textContent = currentMode === "hybrid" ? "Hybrid RRF" : currentMode === "dense" ? "Dense Vector" : "BM25 Sparse";
+        el("mode-label").textContent = currentMode === "hybrid" ? "Hybrid RRF" : currentMode === "dense" ? "Meaning (Vector)" : "Keywords (BM25)";
       };
     });
 
-    async function runQuery(queryText) {
-      el("query-input").value = queryText;
-      el("btn-ask").textContent = "...";
+    window.toggleProof = function(turnId, citeIdx) {
+      const panel = document.getElementById(`proof-${turnId}`);
+      if (!panel) return;
+      const alreadyOpen = panel.classList.contains("open");
+      if (citeIdx) {
+        panel.classList.add("open");
+        panel.querySelectorAll(".proof-card").forEach(c => c.classList.remove("active"));
+        const card = document.getElementById(`proof-${turnId}-${citeIdx}`);
+        if (card) {
+          card.classList.add("active");
+          card.scrollIntoView({ behavior: "smooth", block: "nearest" });
+        }
+      } else {
+        panel.classList.toggle("open", !alreadyOpen);
+      }
+    };
+
+    async function askQuestion(queryText) {
+      const w = el("welcome-view");
+      if (w) w.style.display = "none";
+
+      const feed = el("chat-feed");
+      const tid = ++turnCounter;
+      const turnDiv = document.createElement("div");
+      turnDiv.className = "turn";
+      turnDiv.innerHTML = `
+        <div class="user-bubble">${escapeHtml(queryText)}</div>
+        <div class="ai-card" id="ai-${tid}">
+          <div style="font-size:13px;color:var(--muted);">Searching documents &amp; checking citations...</div>
+        </div>
+      `;
+      feed.appendChild(turnDiv);
+      feed.scrollTop = feed.scrollHeight;
+
+      setPipelineStep(2);
       el("btn-ask").disabled = true;
+
       try {
         const res = await fetch("/api/query", {
           method: "POST",
@@ -830,127 +1118,143 @@
           }),
         });
         const data = await res.json();
+        const card = el(`ai-${tid}`);
+
         if (!res.ok) {
-          el("answer-card").innerHTML = `<div class="abstention-note">${escapeHtml(data.detail || "Query error")}</div>`;
+          card.innerHTML = `<div class="guard-explain">${escapeHtml(data.detail || "Something went wrong.")}</div>`;
           return;
         }
-        el("stat-backend").textContent = `${data.embedding_backend}`;
-        renderQueryResult(data);
+
+        setPipelineStep(3);
+        if (data.abstained) card.classList.add("abstained");
+
+        const badge = data.abstained
+          ? `<span class="trust-badge trust-stop">🛡️ Refused to Guess · Anti-Hallucination Guardrail</span>`
+          : `<span class="trust-badge trust-ok">✓ Verified from Your Docs · ${(data.grounding_score * 100).toFixed(0)}% Grounded</span>`;
+
+        const formattedAnswer = escapeHtml(data.answer).replace(
+          /\[(\d+)\]/g,
+          (_, n) => `<button class="cite-btn" onclick="toggleProof(${tid}, ${n})" title="Click to inspect proof source #${n}">[${n}]</button>`
+        );
+
+        const guardHtml = data.abstention_reason
+          ? `<div class="guard-explain"><strong>Why it stopped:</strong> Match confidence was <strong>${(data.confidence_score * 100).toFixed(1)}%</strong> (below safety minimum). Instead of making up an answer, VeritasRAG abstained.</div>`
+          : "";
+
+        const sourceChips = data.citations.slice(0, 3).map(h => `
+          <button class="source-chip" onclick="toggleProof(${tid}, ${h.citation_index})">
+            <span class="cite-btn" style="margin:0;">[${h.citation_index}]</span>
+            ${escapeHtml(h.filename)} <span style="color:var(--muted);">p.${h.page}</span>
+          </button>
+        `).join("");
+
+        const proofCards = data.citations.map(h => `
+          <div class="proof-card" id="proof-${tid}-${h.citation_index}">
+            <div class="proof-head">
+              <div class="proof-file">
+                <span class="cite-btn">[${h.citation_index}]</span>
+                ${escapeHtml(h.filename)} · Page ${h.page}
+              </div>
+              <div class="proof-scores">
+                <span>Meaning: <strong>${(h.dense_score * 100).toFixed(0)}%</strong></span>
+                <span>Keyword BM25: <strong>${h.bm25_score.toFixed(1)}</strong></span>
+                <span>RRF: <strong>${h.rrf_score.toFixed(4)}</strong></span>
+              </div>
+            </div>
+            <div class="proof-snippet">${highlightTerms(h.text, h.matched_terms)}</div>
+          </div>
+        `).join("");
+
+        card.innerHTML = `
+          <div class="ai-header">
+            ${badge}
+            <span class="ai-meta">${data.mode.toUpperCase()} &middot; ${(data.confidence_score * 100).toFixed(0)}% match &middot; ${data.latency.total_ms} ms</span>
+          </div>
+          ${guardHtml}
+          <div class="ai-text">${formattedAnswer}</div>
+          <div class="proof-bar">
+            <div class="source-chips">${sourceChips}</div>
+            <button class="btn btn-sm" onclick="toggleProof(${tid})">Inspect Proof (${data.citations.length}) ▾</button>
+          </div>
+          <div class="proof-panel ${data.abstained ? "" : ""}" id="proof-${tid}">
+            ${proofCards}
+          </div>
+        `;
+        feed.scrollTop = feed.scrollHeight;
       } finally {
-        el("btn-ask").textContent = "Ask";
         el("btn-ask").disabled = false;
       }
-    }
-
-    function renderQueryResult(data) {
-      const badgeHtml = data.abstained
-        ? `<span class="status-badge status-abstain">Abstained · Guardrail Active</span>`
-        : `<span class="status-badge status-ok">Grounded · Cited</span>`;
-
-      const reasonHtml = data.abstention_reason
-        ? `<div class="abstention-note"><strong>Guardrail Explanation:</strong> ${escapeHtml(data.abstention_reason)}</div>`
-        : "";
-
-      el("answer-card").innerHTML = `
-        <div class="status-row">
-          ${badgeHtml}
-          <span style="font-family:var(--mono);font-size:10.5px;color:var(--muted);">${escapeHtml(data.mode.toUpperCase())} &middot; ${escapeHtml(data.provider_used)}</span>
-        </div>
-        ${reasonHtml}
-        <div class="answer-body">${formatAnswerWithCitations(data.answer)}</div>
-        <div class="telemetry-grid">
-          <div class="metric-box">
-            <div class="metric-label">Confidence</div>
-            <div class="metric-val ${data.abstained ? "" : "gold"}">${(data.confidence_score * 100).toFixed(1)}%</div>
-          </div>
-          <div class="metric-box">
-            <div class="metric-label">Grounding</div>
-            <div class="metric-val green">${(data.grounding_score * 100).toFixed(0)}%</div>
-          </div>
-          <div class="metric-box">
-            <div class="metric-label">Retrieval</div>
-            <div class="metric-val">${data.latency.retrieval_ms} ms</div>
-          </div>
-          <div class="metric-box">
-            <div class="metric-label">Total Latency</div>
-            <div class="metric-val">${data.latency.total_ms} ms</div>
-          </div>
-        </div>
-      `;
-
-      el("hit-list").innerHTML = data.citations.map(h => `
-        <div class="hit-card" id="hit-${h.citation_index}">
-          <div class="hit-top">
-            <div class="hit-source">
-              <span class="cite-pill">[${h.citation_index}]</span>
-              ${escapeHtml(h.filename)} <span style="color:var(--muted);font-weight:400;">p.${h.page}</span>
-            </div>
-            <span class="hit-id">${escapeHtml(h.chunk_id)}</span>
-          </div>
-          <div class="score-bars">
-            <div class="score-pill"><span>RRF / Final</span><strong>${h.rrf_score.toFixed(4)}</strong></div>
-            <div class="score-pill"><span>Dense (${h.dense_rank ? "#" + h.dense_rank : "—"})</span><strong>${h.dense_score.toFixed(3)}</strong></div>
-            <div class="score-pill"><span>BM25 (${h.bm25_rank ? "#" + h.bm25_rank : "—"})</span><strong>${h.bm25_score.toFixed(2)}</strong></div>
-          </div>
-          <div class="hit-text">${highlightTerms(h.text, h.matched_terms)}</div>
-        </div>
-      `).join("");
     }
 
     el("query-form").onsubmit = (e) => {
       e.preventDefault();
       const q = el("query-input").value.trim();
-      if (q) runQuery(q);
+      if (!q) return;
+      el("query-input").value = "";
+      askQuestion(q);
     };
 
-    document.querySelectorAll(".chip").forEach((chip) => {
-      chip.onclick = () => runQuery(chip.dataset.q);
+    document.querySelectorAll(".prompt-card, .q-pill").forEach((node) => {
+      node.onclick = () => askQuestion(node.dataset.q);
     });
 
-    el("btn-run-eval").onclick = async () => {
-      el("btn-run-eval").textContent = "Running...";
-      el("btn-run-eval").disabled = true;
-      try {
-        const minC = Number(el("min-conf").value);
-        const res = await fetch(`/api/eval?mode=${currentMode}&min_confidence=${minC}`);
-        const rep = await res.json();
-        el("eval-output").innerHTML = `
-          <div class="eval-kpis">
-            <div class="metric-box"><div class="metric-label">Recall@1 (${rep.mode})</div><div class="metric-val gold">${(rep.recall_at_1 * 100).toFixed(0)}%</div></div>
-            <div class="metric-box"><div class="metric-label">Recall@3</div><div class="metric-val green">${(rep.recall_at_3 * 100).toFixed(0)}%</div></div>
-            <div class="metric-box"><div class="metric-label">MRR</div><div class="metric-val gold">${rep.mrr.toFixed(3)}</div></div>
-            <div class="metric-box"><div class="metric-label">Abstention Acc.</div><div class="metric-val green">${(rep.abstention_accuracy * 100).toFixed(0)}%</div></div>
+    // Live Accuracy Test Modal
+    const modal = el("eval-modal");
+    el("btn-close-eval").onclick = () => modal.classList.remove("open");
+    modal.onclick = (e) => { if (e.target === modal) modal.classList.remove("open"); };
+
+    el("btn-open-eval").onclick = async () => {
+      modal.classList.add("open");
+      el("eval-modal-body").innerHTML = `<div style="text-align:center;padding:30px;color:var(--muted);">Testing 8 technical questions + 2 anti-hallucination trick traps live...</div>`;
+      const minC = Number(el("min-conf").value);
+      const res = await fetch(`/api/eval?mode=${currentMode}&min_confidence=${minC}`);
+      const rep = await res.json();
+      el("eval-modal-body").innerHTML = `
+        <div class="kpi-grid">
+          <div class="kpi">
+            <div class="kpi-val green">${(rep.recall_at_1 * 100).toFixed(0)}%</div>
+            <div class="kpi-title">Found on #1 Try</div>
+            <div class="kpi-sub">Recall@1 (${rep.mode})</div>
           </div>
-          <div style="font-family:var(--mono);font-size:10.5px;color:var(--muted);">
-            Chunk ${rep.chunk_size}/${rep.chunk_overlap} &middot; Avg Grounding ${(rep.avg_grounding_score * 100).toFixed(0)}% &middot; Avg Latency ${rep.avg_latency_ms} ms
+          <div class="kpi">
+            <div class="kpi-val green">${(rep.recall_at_3 * 100).toFixed(0)}%</div>
+            <div class="kpi-title">Found in Top 3</div>
+            <div class="kpi-sub">Recall@3</div>
           </div>
-          <div style="max-height:360px;overflow-y:auto;">
-            <table class="eval-table">
-              <thead><tr><th>ID</th><th>Type</th><th>RR</th><th>Guardrail</th><th>Latency</th></tr></thead>
-              <tbody>
-                ${rep.results.map(r => `
-                  <tr>
-                    <td style="font-family:var(--mono);">${r.case_id}</td>
-                    <td>${r.should_abstain ? "Trap" : "Fact"}</td>
-                    <td style="font-family:var(--mono);">${r.should_abstain ? "—" : r.reciprocal_rank.toFixed(2)}</td>
-                    <td class="${r.abstention_correct ? "pass" : "fail"}">${r.abstention_correct ? "PASS" : "FAIL"}</td>
-                    <td style="font-family:var(--mono);color:var(--muted);">${r.latency_ms}ms</td>
-                  </tr>
-                `).join("")}
-              </tbody>
-            </table>
+          <div class="kpi">
+            <div class="kpi-val">${rep.mrr.toFixed(2)}</div>
+            <div class="kpi-title">Rank Quality</div>
+            <div class="kpi-sub">MRR (1.00 = perfect)</div>
           </div>
-        `;
-      } finally {
-        el("btn-run-eval").textContent = "Run Eval Now";
-        el("btn-run-eval").disabled = false;
-      }
+          <div class="kpi">
+            <div class="kpi-val green">${(rep.abstention_accuracy * 100).toFixed(0)}%</div>
+            <div class="kpi-title">No-Lie Score</div>
+            <div class="kpi-sub">Abstention Accuracy</div>
+          </div>
+        </div>
+        <div style="font-size:12px;color:var(--muted);">
+          Average grounding: <strong style="color:var(--paper);">${(rep.avg_grounding_score * 100).toFixed(0)}%</strong> &middot;
+          Average speed: <strong style="color:var(--paper);">${rep.avg_latency_ms} ms</strong> &middot;
+          Slice window: <strong style="color:var(--paper);">${rep.chunk_size} / ${rep.chunk_overlap}</strong>
+        </div>
+        <table class="eval-tbl">
+          <thead><tr><th>Test</th><th>Question</th><th>Type</th><th>Result</th><th>Speed</th></tr></thead>
+          <tbody>
+            ${rep.results.map(r => `
+              <tr>
+                <td style="font-family:var(--mono);color:var(--muted);">${r.case_id}</td>
+                <td>${escapeHtml(r.question)}</td>
+                <td>${r.should_abstain ? "🛡️ Trick" : "📄 Fact"}</td>
+                <td class="${r.abstention_correct && (r.should_abstain || r.hit_at_3) ? "ok-txt" : "bad-txt"}">${r.abstention_correct && (r.should_abstain || r.hit_at_3) ? "PASS" : "FAIL"}</td>
+                <td style="font-family:var(--mono);color:var(--muted);">${r.latency_ms}ms</td>
+              </tr>
+            `).join("")}
+          </tbody>
+        </table>
+      `;
     };
 
-    // Init & run an initial showcase query so the workbench opens alive!
-    refreshStatus().then(() => {
-      runQuery("How does Reciprocal Rank Fusion RRF combine BM25 and dense vector scores?");
-    });
+    refreshStatus();
   </script>
 </body>
 </html>
