@@ -35,7 +35,7 @@ from app.schemas import (
     ReindexRequest,
     RetrievalHit,
 )
-from app.tabular_engine import answer_tabular_question
+from app.tabular_engine import answer_tabular_question, build_workbook_executive_summary
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 SAMPLE_DOCS_DIR = BASE_DIR / "sample_docs"
@@ -338,7 +338,6 @@ def query_rag(payload: QueryRequest) -> QueryResponse:
         raise HTTPException(status_code=400, detail="No documents indexed. Upload a file or click Reset to load sample docs.")
 
     t_start = time.perf_counter()
-    intent = classify_query_intent(payload.query, history=payload.history)
 
     allowed_ids: Optional[set[str]] = None
     if payload.doc_ids:
@@ -346,13 +345,17 @@ def query_rag(payload: QueryRequest) -> QueryResponse:
         if valid:
             allowed_ids = valid
 
+    entity_tokens = store.retriever._infer_subject_entity_tokens(allowed_ids)
+    intent = classify_query_intent(payload.query, history=payload.history, entity_tokens=entity_tokens)
+
     if allowed_ids is None and intent in ("evaluate_doc", "summarize_doc", "profile_fit"):
         uploaded = store.uploaded_doc_ids()
         if uploaded:
-            if references_single_uploaded_doc(payload.query) or len(uploaded) == 1 or intent == "profile_fit":
+            if references_single_uploaded_doc(payload.query) or len(uploaded) == 1 or intent in ("profile_fit", "evaluate_doc"):
                 allowed_ids = {uploaded[-1]}
             else:
                 allowed_ids = set(uploaded)
+            entity_tokens = store.retriever._infer_subject_entity_tokens(allowed_ids)
 
     scoped_docs = [
         d for d in store.documents.values()
@@ -363,13 +366,17 @@ def query_rag(payload: QueryRequest) -> QueryResponse:
 
     resolved_provider, resolved_key, _ = resolve_llm_provider(payload.provider, payload.api_key)
     has_live_llm = resolved_provider in ("openai", "gemini", "ai_gateway") and bool(resolved_key)
-    entity_tokens = store.retriever._infer_subject_entity_tokens(allowed_ids)
     full_doc_llm_bypass = False
     computed_analytics_answer: Optional[str] = None
     computed_analytics_block: Optional[str] = None
+    workbook_summary: Optional[str] = None
 
-    # Check exact Python Tabular Analytics engine whenever structured Excel/CSV/Word/PPTX tables exist in scope
     tables_in_scope = store.scoped_tables(allowed_ids)
+    if tables_in_scope and intent == "summarize_doc":
+        # Only use workbook executive summary when scoped docs are spreadsheets/CSV/JSON tables (not Word prose contracts)
+        if all(d.file_format in ("xlsx", "xlsm", "xls", "csv", "tsv", "json") for d in scoped_docs):
+            workbook_summary = build_workbook_executive_summary(tables_in_scope)
+            computed_analytics_block = workbook_summary
     tabular_result = None
     if tables_in_scope and intent in ("factual_rag", "yes_no_check"):
         tabular_result = answer_tabular_question(payload.query, tables_in_scope)
@@ -472,6 +479,7 @@ def query_rag(payload: QueryRequest) -> QueryResponse:
         full_doc_llm_bypass=full_doc_llm_bypass,
         computed_analytics_answer=computed_analytics_answer,
         computed_analytics_block=computed_analytics_block,
+        workbook_summary=workbook_summary,
     )
     t_end = time.perf_counter()
 

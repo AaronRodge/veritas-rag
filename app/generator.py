@@ -114,7 +114,7 @@ def is_number_only_request(query: str) -> bool:
     q = query.lower()
     return bool(
         re.search(
-            r"\b(just|only)\b.{0,24}\b(num\w*|score|rating|grade)\b|\b(number|score|rating)\s+only\b",
+            r"\b(just|only)\b.{0,28}\b(num\w*|score|rating|grade|percent\w*|%)\b|\b(number|score|rating|percentage)\s+only\b",
             q,
         )
     )
@@ -124,16 +124,23 @@ def references_single_uploaded_doc(query: str) -> bool:
     q = query.lower()
     return bool(
         re.search(
-            r"\b(the|this|my)\s+(document|doc|docx|file|pdf|resume|cv|handbook|paper|report|upload|excel|spreadsheet|workbook|sheet|csv|table|deck|slides|presentation|contract|proposal)\b|\b(rate|summarize|review|grade|explain)\s+it\b",
+            r"\b(the|this|my)\s+(document|doc|docx|file|pdf|resume|cv|handbook|paper|report|upload|excel|spreadsheet|workbook|sheet|csv|table|deck|slides|presentation|contract|proposal)\b"
+            r"|\b(rate|summarize|review|grade|explain|score)\s+(it|him|her|them)\b"
+            r"|\b(how\s+(?:good|strong|impressive|qualified)\s+is\s+(?:he|she|they|it|this))\b",
             q,
         )
     )
 
 
-def classify_query_intent(query: str, history: Optional[list[ChatTurn]] = None) -> QueryIntent:
+def classify_query_intent(
+    query: str,
+    history: Optional[list[ChatTurn]] = None,
+    entity_tokens: Optional[set[str]] = None,
+) -> QueryIntent:
     """Classify user intent cleanly while protecting factual out-of-scope abstention traps."""
     q = query.strip().lower()
     words = re.findall(r"[a-z0-9]+", q)
+    entity_set = entity_tokens or set()
 
     if re.fullmatch(r"(hi|hello|hey|yo|hola|good\s+(morning|afternoon|evening)|sup|test|testing)[!.?]*", q):
         return "general_chat"
@@ -146,38 +153,65 @@ def classify_query_intent(query: str, history: Optional[list[ChatTurn]] = None) 
     ) or re.fullmatch(r"(list|show)\s+(my\s+)?(documents|docs|files)[?.!]*", q):
         return "list_docs"
 
-    # Candidate / Role Fit / Hiring / Strengths & Weaknesses / "Who is X?"
-    if re.search(
-        r"\b(good\s+fit|qualified\s+for|should\s+(we|i)\s+hire|why\s+should\s+(we|i)\s+hire|worth\s+hiring|hireable|strongest\s+(skill|point|asset)|strengths?\s+and\s+weaknesses?|pros?\s+and\s+cons?)\b",
-        q,
-    ) or re.fullmatch(r"(who\s+is|tell\s+me\s+about)\s+[a-z][a-z\s]{1,28}[?.!]*", q):
-        return "profile_fit"
-
-    # Document rating / scoring / review
-    has_scale = bool(re.search(r"\b(1\s*[-–to/]+\s*10|out\s+of\s+10|1\s*[-–to/]+\s*5|out\s+of\s+5|on\s+a\s+scale)\b", q))
-    has_eval_verb = bool(
-        re.search(
-            r"\b(rate|rating|score|grade|critique|review|feedback|how\s+good|how\s+strong|improve|weaknesses?|flaws?)\b",
-            q,
-        )
-    )
-    has_doc_ref = bool(
-        re.search(
-            r"\b(document|documents|doc|docs|docx|file|files|pdf|resume|cv|handbook|paper|report|excel|spreadsheet|workbook|sheet|csv|deck|slides|presentation|contract|proposal|this|it)\b",
-            q,
-        )
-    )
-    if (has_scale and has_eval_verb) or (has_eval_verb and has_doc_ref and not re.search(r"\b(recall|mrr|drift|psi|latency|sla|rrf|bm25|pii)\b", q)):
-        return "evaluate_doc"
-
-    if history and len(words) <= 8 and re.search(r"\b(why|explain|reason|breakdown|elaborate|details?)\b", q):
+    # Follow-up right after a prior rating/evaluation response ("why?", "just the number", "how can he improve?", "explain more")
+    if history and len(words) <= 9:
         last_assistant = next((t.content.lower() for t in reversed(history) if t.role == "assistant"), "")
-        if "/ 10" in last_assistant or "/10" in last_assistant or "rating for" in last_assistant:
+        was_eval = bool(re.search(r"(/ 10|/10|/ 100|/100|/ 5|rating for|overall grade|\d+% \()", last_assistant))
+        if was_eval and (
+            is_number_only_request(q)
+            or re.search(r"\b(why|explain|reason|breakdown|elaborate|details?|improve|weakness|gaps?|prove)\b", q)
+        ):
             return "evaluate_doc"
 
-    # Summary / overview / key takeaways (including common typo "sumarize")
+    # Candidate / Role Fit / Seniority / Best Roles / Experience Duration / Hiring / "Who is X?"
+    is_superlative_who = bool(re.search(r"\b(top|highest|best|lowest|worst|biggest|smallest|most|least|leading|largest)\b", q))
     if re.search(
-        r"\b(summ?arize|summary|tl;?dr|overview|key\s+takeaways?|main\s+points?|main\s+topics?|highlights?|gist)\b",
+        r"\b(good\s+fit|qualified\s+for|should\s+(we|i)\s+hire|would\s+(you|we)\s+hire|why\s+should\s+(we|i)\s+hire|"
+        r"worth\s+hiring|hireable|recommend\s+(him|her|them)|strongest\s+(skill|point|asset)|strengths?\s+and\s+weaknesses?|"
+        r"pros?\s+and\s+cons?|junior\s+or\s+senior|senior\s+or\s+junior|what\s+level\s+is|experience\s+level|"
+        r"what\s+(roles?|jobs?|positions?)\s+(fit|suit|match|can|should)|best\s+suited\s+for|"
+        r"what\s+is\s+(he|she|[a-z]+)\s+best\s+at|his\s+specialty|her\s+specialty|"
+        r"how\s+(much|many\s+(?:years?|months?))\s+(?:of\s+)?experience)\b",
+        q,
+    ) or (not is_superlative_who and re.fullmatch(r"(who\s+is|tell\s+me\s+about)\s+[a-z][a-z\s]{1,28}[?.!]*", q)):
+        return "profile_fit"
+
+    # Document or candidate rating / scoring / grading / critique on ANY scale (1-10, 1-100%, 0-100, 1-5, A-F, custom N)
+    has_any_scale = bool(
+        re.search(
+            r"\b\d+\s*(?:[-–—]|to|/)\s*\d+\s*%?|\bout\s+of\s+\d+\s*%?|\bon\s+a\s+scale\b|"
+            r"\b(letter\s+grade|a\s*[-–to]+\s*f|stars?)\b|\b(percent|percentage)\b|%",
+            q,
+        )
+    )
+    has_eval_verb = bool(
+        re.search(
+            r"\b(rate|rating|score|grade|critique|review|feedback|roast|"
+            r"how\s+(?:good|strong|impressive|qualified|ready|solid)|"
+            r"is\s+(?:he|she|this|it)\s+(?:good|strong|impressive)|"
+            r"improve|weaknesses?|flaws?|what(?:'s|\s+is)\s+missing|honest\s+opinion|what\s+do\s+you\s+think)\b",
+            q,
+        )
+    )
+    has_target_ref = bool(
+        re.search(
+            r"\b(document|documents|doc|docs|docx|file|files|pdf|resume|cv|handbook|paper|report|"
+            r"excel|spreadsheet|workbook|sheet|csv|deck|slides|presentation|contract|proposal|"
+            r"this|it|he|him|his|she|her|they|them|candidate|applicant|author|profile)\b",
+            q,
+        )
+    ) or bool(entity_set & set(words))
+    is_tech_metric_q = bool(re.search(r"\b(recall|mrr|drift|psi|latency|sla|rrf|bm25|pii|canary|error\s+rate|profit\s+margin|uptime|rollback)\b", q))
+    if not is_tech_metric_q and (
+        (has_any_scale and has_eval_verb)
+        or (has_eval_verb and has_target_ref)
+        or (has_any_scale and has_target_ref and re.search(r"\b(give|rate|score|grade|good|strong|rank|assess|mark)\b", q))
+    ):
+        return "evaluate_doc"
+
+    # Summary / overview / executive insights / key takeaways (including typo "sumarize")
+    if re.search(
+        r"\b(summ?arize|summary|tl;?dr|overview|key\s+takeaways?|main\s+points?|main\s+topics?|highlights?|gist|executive\s+insights?|insights?\s+from)\b",
         q,
     ) or re.search(
         r"\bwhat\s+(is|are)\s+(this|the|my)\s+(document|doc|docx|file|pdf|resume|cv|handbook|paper|report|excel|spreadsheet|workbook|sheet|csv|deck|slides|presentation|contract|proposal)\s+(about|covering|saying)\b",
@@ -191,7 +225,7 @@ def classify_query_intent(query: str, history: Optional[list[ChatTurn]] = None) 
     ):
         return "summarize_doc"
 
-    # Boolean Yes/No verification questions (e.g. "Does Aaron know Python?", "Does he have AWS?", "Is HIPAA supported?")
+    # Boolean Yes/No verification questions (e.g. "Does Aaron know Python?", "Is North America higher than APAC?", "Can he work remote?")
     if re.match(r"^(does|do|is|are|has|have|did|can)\b", q) and not re.search(
         r"\b(how|what|when|where|which|who|why)\b", q
     ):
@@ -363,13 +397,14 @@ def _local_yes_no_verification(
         "offer", "offers", "offered", "allow", "allows", "allowed",
         "provide", "provides", "provided", "require", "requires", "required",
         "contain", "contains", "good", "strong", "proficient", "experienced",
-        "familiar", "able", "work", "worked",
+        "familiar", "able", "work", "worked", "already", "yet", "still",
+        "currently", "ever", "actually", "really", "also",
     }
     target_tokens = [t for t in raw_tokens if t not in entity_set and t not in verify_filler]
     if not target_tokens:
         target_tokens = [t for t in raw_tokens if t not in entity_set] or raw_tokens
 
-    # Check every chunk in hits for concrete evidence of the target tokens (exact or stem match)
+    # Check every chunk in hits for concrete evidence of the target tokens (exact, stem, or shared 6-char lexical root like graduate/graduation)
     matched_evidence: list[tuple[int, int, Optional[str], str, set[str]]] = []
     found_targets: set[str] = set()
 
@@ -379,7 +414,13 @@ def _local_yes_no_verification(
             combined = f"{sec or ''} {body}"
             u_toks = set(tokenize(combined))
             u_all = u_toks | {stem_token(t) for t in u_toks}
-            hit_targets = {t for t in target_tokens if t in u_all or stem_token(t) in u_all or t in combined.lower()}
+            hit_targets: set[str] = set()
+            for t in target_tokens:
+                st = stem_token(t)
+                if t in u_all or st in u_all or t in combined.lower():
+                    hit_targets.add(t)
+                elif len(t) >= 6 and any(len(u) >= 6 and u[:6] == t[:6] for u in u_toks):
+                    hit_targets.add(t)
             if hit_targets:
                 found_targets |= hit_targets
                 matched_evidence.append((len(hit_targets), hit.citation_index, sec, body, hit_targets))
@@ -409,7 +450,10 @@ def _local_yes_no_verification(
             break
 
     found_str = ", ".join(f"`{t}`" for t in sorted(found_targets)[:5])
-    if missing_targets and len(target_tokens) >= 2:
+    # Special nuance for graduation status when document says "Expected Graduation: 2027"
+    if any(t.startswith("graduat") for t in found_targets) and any("expected graduation" in line.lower() for line in top_lines):
+        header = "**Not yet (Expected Graduation listed)** — here is the exact grounded graduation info:"
+    elif missing_targets and len(target_tokens) >= 2:
         miss_str = ", ".join(f"`{t}`" for t in missing_targets[:3])
         header = f"**Partially Yes** — found grounded evidence for {found_str}, but no explicit mention of {miss_str}:"
     else:
@@ -473,7 +517,63 @@ def _local_profile_or_fit_analysis(query: str, hits: list[RetrievalHit]) -> tupl
         if len(evidence_bullets) >= 5:
             break
 
-    is_fit_query = bool(re.search(r"\b(fit|hire|qualified|strength|weakness|pros|cons|strongest)\b", q_lower))
+    # Special sub-intents inside profile_fit: Seniority Level, Best-Fit Roles, Experience Duration
+    is_seniority_q = bool(re.search(r"\b(junior\s+or\s+senior|senior\s+or\s+junior|what\s+level|experience\s+level|entry\s+level)\b", q_lower))
+    is_best_roles_q = bool(re.search(r"\b(what\s+(roles?|jobs?|positions?)|best\s+suited|specialty|best\s+at)\b", q_lower))
+    is_exp_duration_q = bool(re.search(r"\b(how\s+(much|many\s+(?:years?|months?))\s+(?:of\s+)?experience)\b", q_lower))
+
+    if is_seniority_q:
+        has_intern = "intern" in full_text_lower
+        has_senior = bool(re.search(r"\b(senior|staff|principal|lead\s+engineer|director|vp)\b", full_text_lower))
+        has_grad_future = bool(re.search(r"expected\s+graduation|202[6-9]", full_text_lower))
+        if has_senior and not has_intern:
+            lvl = "**Mid-to-Senior Level**"
+        elif has_intern or has_grad_future:
+            lvl = "**Entry-Level / Junior Engineer (Strong Intern + Freelance Track)**"
+        else:
+            lvl = "**Mid-Level Professional**"
+        exp_lines = [b for b in evidence_bullets if any(k in b.lower() for k in ("experience", "summary", "education", "project"))] or evidence_bullets
+        return (
+            f"{lvl} based on `{doc_label}` [{hits[0].citation_index}]\n\n"
+            "**Grounded Evidence:**\n" + "\n".join(exp_lines[:4])
+        ), 1.0
+
+    if is_exp_duration_q:
+        date_ranges = re.findall(
+            r"\b(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\s+20\d{2}\s*[–—\-]\s*(?:Present|(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\s+20\d{2})\b|\b\d+\+?\s*(?:months?|years?)\b",
+            " ".join(h.text for h in hits),
+            re.IGNORECASE,
+        )
+        uniq_dates = list(dict.fromkeys(d.strip() for d in date_ranges))[:6]
+        exp_lines = [b for b in evidence_bullets if any(k in b.lower() for k in ("experience", "summary"))] or evidence_bullets[:3]
+        timeline_line = f"**Documented Timelines:** {', '.join(uniq_dates)} [{hits[0].citation_index}]\n\n" if uniq_dates else ""
+        return (
+            f"**Documented Experience Timeline (`{doc_label}`)**\n\n"
+            f"{timeline_line}"
+            + "\n".join(exp_lines[:4])
+        ), 1.0
+
+    if is_best_roles_q:
+        roles: list[str] = []
+        if any(k in full_text_lower for k in ("machine learning", "scikit-learn", "ensemble", "llm", "rag")):
+            roles.append("Junior AI / Machine Learning Engineer")
+        if any(k in full_text_lower for k in ("python", "sql", "pandas", "pipeline", "etl")):
+            roles.append("Python Data / Pipeline Engineer")
+        if any(k in full_text_lower for k in ("react", "frontend", "next.js", "vercel", "web application")):
+            roles.append("Full-Stack AI Web Developer")
+        if any(k in full_text_lower for k in ("zapier", "automation", "workflow", "asana")):
+            roles.append("AI Workflow & Automation Engineer")
+        if not roles:
+            roles.append("Roles directly aligned with the core skills and experience documented below")
+        return (
+            f"**Best-Fit Roles & Specialty (`{doc_label}`)** [{hits[0].citation_index}]\n\n"
+            "**Top Matching Roles:**\n"
+            + "\n".join(f"- {r} [{hits[0].citation_index}]" for r in roles[:4])
+            + "\n\n**Supporting Evidence:**\n"
+            + "\n".join(evidence_bullets[:3])
+        ), 1.0
+
+    is_fit_query = bool(re.search(r"\b(fit|hire|hireable|recommend|qualified|strength|weakness|pros|cons|strongest)\b", q_lower))
     if not is_fit_query:
         header = f"**Grounded Profile Overview (`{doc_label}`)**"
         return header + "\n\n" + "\n".join(evidence_bullets), 1.0
@@ -488,6 +588,8 @@ def _local_profile_or_fit_analysis(query: str, hits: list[RetrievalHit]) -> tupl
         else:
             verdict = f"**Partial alignment for {target_role}** — verify specialized domain requirements directly [{hits[0].citation_index}]."
         role_note = verdict + "\n\n"
+    elif re.search(r"\b(hire|hireable|recommend)\b", q_lower):
+        role_note = f"**Positive hiring signal** for junior/entry-level roles matching the documented stack, with live technical verification recommended [{hits[0].citation_index}].\n\n"
 
     gap_line = (
         f"- **What to probe / strengthen:** Ask for quantified production scale, system trade-offs, and live walkthroughs of shipped projects [{hits[-1].citation_index}]."
@@ -501,10 +603,57 @@ def _local_profile_or_fit_analysis(query: str, hits: list[RetrievalHit]) -> tupl
     ), 1.0
 
 
+def _format_dynamic_score(score_10: float, query: str) -> str:
+    """Scale the grounded 0-10 score accurately to ANY user-requested scale (1-100%, 0-100, 1-10, 1-5, A-F, or custom lo-hi)."""
+    q = query.lower()
+    if re.search(r"\b(letter\s+grade|a\s*[-–to]+\s*f)\b", q):
+        pct = int(round(score_10 * 10))
+        letter = "A" if pct >= 90 else "A-" if pct >= 85 else "B+" if pct >= 80 else "B" if pct >= 75 else "B-" if pct >= 70 else "C+"
+        return f"Grade {letter} ({pct}%)"
+
+    # Explicit range like "1-100 %", "0-100", "1 to 50", "1/20", "1-5"
+    range_m = re.search(r"\b(\d+)\s*(?:[-–—]|to|/)\s*(\d+)\s*(%)?", q)
+    out_of_m = re.search(r"\bout\s+of\s+(\d+)\s*(%)?", q)
+    has_pct = bool(re.search(r"%|\bpercent(?:age)?\b", q))
+
+    if range_m:
+        hi = int(range_m.group(2))
+        if hi == 100 or has_pct:
+            pct = int(round(score_10 * 10))
+            return f"{pct}% ({pct} / 100)" if has_pct else f"{pct} / 100"
+        if hi == 10:
+            return f"{score_10} / 10"
+        if hi > 1:
+            scaled = round((score_10 / 10.0) * hi, 1)
+            scaled_str = str(int(round(scaled))) if hi >= 20 else str(scaled)
+            return f"{scaled_str} / {hi}"
+
+    if out_of_m:
+        hi = int(out_of_m.group(1))
+        if hi == 100 or has_pct:
+            pct = int(round(score_10 * 10))
+            return f"{pct}% ({pct} / 100)" if has_pct else f"{pct} / 100"
+        if hi == 10:
+            return f"{score_10} / 10"
+        if hi > 1:
+            scaled = round((score_10 / 10.0) * hi, 1)
+            scaled_str = str(int(round(scaled))) if hi >= 20 else str(scaled)
+            return f"{scaled_str} / {hi}"
+
+    if has_pct:
+        pct = int(round(score_10 * 10))
+        return f"{pct}% ({pct} / 100)"
+
+    if re.search(r"\bstars?\b", q):
+        return f"{round(score_10 / 2.0, 1)} / 5 stars"
+
+    return f"{score_10} / 10"
+
+
 def _local_evaluate_document(query: str, hits: list[RetrievalHit], history: Optional[list[ChatTurn]] = None) -> tuple[str, float]:
-    """Deterministic, genuinely grounded 1-10 document rubric analyzer for Zero-Key Local Mode."""
+    """Deterministic, genuinely grounded multi-scale document & candidate evaluator for Zero-Key Local Mode."""
     if not hits:
-        return "No documents are currently indexed to evaluate. Upload a PDF or Markdown file first.", 1.0
+        return "No documents are currently indexed to evaluate. Upload a file first.", 1.0
 
     filenames = list(dict.fromkeys(h.filename for h in hits))
     doc_label = filenames[0] if len(filenames) == 1 else f"{len(filenames)} indexed documents"
@@ -519,7 +668,7 @@ def _local_evaluate_document(query: str, hits: list[RetrievalHit], history: Opti
             sentences.append((h.citation_index, s))
 
     metric_matches = re.findall(
-        r"\b\d{1,3}(?:,\d{3})*(?:\.\d+)?\s*(?:%|ms|milliseconds|seconds|minutes|hours|days|gb|mb|kb|months|years)\b|\b[A-Z]{2,}_[A-Z0-9_]+\b|\bP9[059]\b|\bSLA\b|\bRRF\b|\bSHA-\d+\b|\bGPA[:\s]+\d\.\d+\b",
+        r"\b\d{1,3}(?:,\d{3})*(?:\.\d+)?\s*(?:%|ms|milliseconds|seconds|minutes|hours|days|gb|mb|kb|months|years)\b|\b[A-Z]{2,}_[A-Z0-9_]+\b|\bP9[059]\b|\bSLA\b|\bRRF\b|\bSHA-\d+\b|\bGPA[:\s]+\d\.\d+\b|\$\d[\d,]*(?:\.\d+)?",
         flat_text,
     )
     bullet_count = len(re.findall(r"(?m)^\s*[-*•]\s+", full_text))
@@ -545,14 +694,13 @@ def _local_evaluate_document(query: str, hits: list[RetrievalHit], history: Opti
         score += 0.3
     score = round(min(9.2, max(4.0, score)), 1)
 
-    is_five_scale = bool(re.search(r"\b(1\s*[-–to/]+\s*5|out\s+of\s+5)\b", query.lower()))
-    display_score = f"{round(score / 2.0, 1)} / 5" if is_five_scale else f"{score} / 10"
+    display_score = _format_dynamic_score(score, query)
     top_cites = " ".join(f"[{h.citation_index}]" for h in hits[:3])
 
     is_why_followup = bool(
         history
         and len(re.findall(r"[a-z0-9]+", query.lower())) <= 8
-        and re.search(r"\b(why|explain|reason|breakdown|elaborate|details?)\b", query.lower())
+        and re.search(r"\b(why|explain|reason|breakdown|elaborate|details?|improve|weakness|gaps?)\b", query.lower())
     )
     if is_number_only_request(query) and not is_why_followup:
         return (
@@ -568,28 +716,28 @@ def _local_evaluate_document(query: str, hits: list[RetrievalHit], history: Opti
     if metric_matches:
         unique_metrics = list(dict.fromkeys(m.strip() for m in metric_matches))[:4]
         cite_m = next((h.citation_index for h in hits if unique_metrics[0] in h.text), hits[0].citation_index)
-        strengths.append(f"Strong concrete specifics and measurable evidence ({', '.join(unique_metrics)}) [{cite_m}].")
+        strengths.append(f"Concrete, verifiable evidence & specifics ({', '.join(unique_metrics)}) [{cite_m}].")
     if len(sentences) >= 4:
         cite_s = hits[min(1, len(hits) - 1)].citation_index
-        strengths.append(f"Concise, scannable density with ~{word_count} words and {len(sentences)} grounded facts [{cite_s}].")
+        strengths.append(f"Strong signal density (~{word_count} words with {len(sentences)} extractable grounded facts) [{cite_s}].")
     if not strengths:
         strengths.append(f"Direct, readable content indexed cleanly in {len(hits)} chunk(s) [{hits[0].citation_index}].")
 
     gaps: list[str] = []
     if len(metric_matches) < 3:
-        gaps.append(f"Add more quantified outcomes (percentages, latencies, scale, or impact metrics) to make claims stand out [{hits[0].citation_index}].")
+        gaps.append(f"Add more quantified outcomes (percentages, latency/accuracy gains, revenue impact, or user scale) to strengthen credibility [{hits[0].citation_index}].")
     if len(headings) < 2:
         gaps.append(f"Break the text into explicit section headings for faster scanning [{hits[0].citation_index}].")
     if word_count < 250:
         gaps.append(f"Document is brief ({word_count} words); adding concrete examples or outcomes would strengthen depth [{hits[-1].citation_index}].")
     else:
-        gaps.append(f"Adding quantified business impact, live verification links, or explicit scope benchmarks would push it closer to a 10 [{hits[-1].citation_index}].")
+        gaps.append(f"Adding quantified business impact, live verification benchmarks, or explicit production scale would push the rating even higher [{hits[-1].citation_index}].")
 
     lines = [
-        f"**Rating for `{doc_label}`: {display_score}**\n",
-        "**What it does well:**",
+        f"**Rating for `{doc_label}`: {display_score}** {top_cites}\n",
+        "**What stands out:**",
         *[f"- {s}" for s in strengths[:3]],
-        "\n**How to make it stronger:**",
+        "\n**How to push it closer to 100%:**",
         *[f"- {g}" for g in gaps[:2]],
     ]
     return "\n".join(lines), 1.0
@@ -972,6 +1120,7 @@ def synthesize_answer(
     full_doc_llm_bypass: bool = False,
     computed_analytics_answer: Optional[str] = None,
     computed_analytics_block: Optional[str] = None,
+    workbook_summary: Optional[str] = None,
 ) -> tuple[str, bool, Optional[str], float, str, Optional[str]]:
     """Generate a citation-grounded answer or abstain cleanly when factual evidence is insufficient."""
     if intent == "general_chat":
@@ -1041,7 +1190,7 @@ def synthesize_answer(
                 llm_notice,
             )
 
-    if computed_analytics_answer and intent == "factual_rag":
+    if computed_analytics_answer and intent in ("factual_rag", "yes_no_check"):
         return computed_analytics_answer, False, None, 1.0, "local-tabular-analytics", llm_notice
 
     if intent == "evaluate_doc":
@@ -1049,6 +1198,8 @@ def synthesize_answer(
         return answer, False, None, grounding, "local-rubric-grounded", llm_notice
 
     if intent == "summarize_doc":
+        if workbook_summary:
+            return workbook_summary, False, None, 1.0, "local-tabular-analytics", llm_notice
         answer, grounding = _local_summarize_document(hits)
         return answer, False, None, grounding, "local-summary-grounded", llm_notice
 

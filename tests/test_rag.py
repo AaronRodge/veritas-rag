@@ -110,8 +110,8 @@ def test_rating_number_only_and_followup_why() -> None:
     assert why_resp.status_code == 200
     wdata = why_resp.json()
     assert wdata["intent"] == "evaluate_doc"
-    assert "What it does well" in wdata["answer"]
-    assert "How to make it stronger" in wdata["answer"]
+    assert "What stands out" in wdata["answer"]
+    assert "How to push it closer" in wdata["answer"]
 
     client.delete(f"/api/documents/{doc_id}")
 
@@ -262,6 +262,27 @@ def test_resume_natural_language_synonym_qa() -> None:
     assert "AI Engineer" in fit_resp["answer"]
     assert "FlyRank" in fit_resp["answer"]
 
+    # Any-scale rating (1-100%, A-F, 1-5 stars), seniority & graduation status nuance
+    pct_resp = client.post(
+        "/api/query",
+        json={"query": "how good is he from 1-100 %", "doc_ids": [doc_id], "provider": "local"},
+    ).json()
+    assert pct_resp["abstained"] is False
+    assert pct_resp["intent"] == "evaluate_doc"
+    assert "%" in pct_resp["answer"] and "/ 100" in pct_resp["answer"]
+
+    grad_resp = client.post(
+        "/api/query",
+        json={"query": "did he graduate already?", "doc_ids": [doc_id], "provider": "local"},
+    ).json()
+    assert "Expected Graduation: 2027" in grad_resp["answer"]
+
+    lvl_resp = client.post(
+        "/api/query",
+        json={"query": "is he junior or senior?", "doc_ids": [doc_id], "provider": "local"},
+    ).json()
+    assert lvl_resp["intent"] == "profile_fit" and "Junior" in lvl_resp["answer"]
+
     client.delete(f"/api/documents/{doc_id}")
 
 
@@ -359,9 +380,24 @@ def test_complex_multisheet_excel_workbook_analytics() -> None:
     r_exp = client.post("/api/query", json={"query": "What is the total Q4 Spend in Department Expenses?", "doc_ids": [doc_id], "provider": "local"}).json()
     assert "225,000" in r_exp["answer"]
 
-    # 9. Sheet count question
+    # 9. Sheet count, entity lookup, Yes/No group comparison, smallest deal & top sales rep
     r_sh = client.post("/api/query", json={"query": "How many sheets are in this excel?", "doc_ids": [doc_id], "provider": "local"}).json()
     assert "2 sheet" in r_sh["answer"] and "Regional Sales" in r_sh["answer"] and "Department Expenses" in r_sh["answer"]
+
+    r_yn_cmp = client.post("/api/query", json={"query": "Is APAC higher than North America?", "doc_ids": [doc_id], "provider": "local"}).json()
+    assert r_yn_cmp["answer"].startswith("**Yes**") and "850,000" in r_yn_cmp["answer"] and "650,000" in r_yn_cmp["answer"]
+
+    r_rep = client.post("/api/query", json={"query": "Who is the top sales rep?", "doc_ids": [doc_id], "provider": "local"}).json()
+    assert "Alex Rivera" in r_rep["answer"] and "650,000" in r_rep["answer"]
+
+    r_small = client.post("/api/query", json={"query": "Which deal is the smallest?", "doc_ids": [doc_id], "provider": "local"}).json()
+    assert "Diego Cruz" in r_small["answer"] and "150,000" in r_small["answer"]
+
+    r_maria = client.post("/api/query", json={"query": "How much did Maria Santos make?", "doc_ids": [doc_id], "provider": "local"}).json()
+    assert "Maria Santos" in r_maria["answer"] and "550,000" in r_maria["answer"]
+
+    r_xsum = client.post("/api/query", json={"query": "Summarize this excel", "doc_ids": [doc_id], "provider": "local"}).json()
+    assert "Executive Workbook Analysis" in r_xsum["answer"] and "2,010,000" in r_xsum["answer"]
 
     client.delete(f"/api/documents/{doc_id}")
 

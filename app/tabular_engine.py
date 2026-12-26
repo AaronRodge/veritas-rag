@@ -32,8 +32,8 @@ _PERIOD_PATTERNS = [
 ]
 
 _COL_SYNONYMS: dict[str, list[str]] = {
-    "revenue": ["sales", "income", "turnover", "earnings", "gross", "arr", "mrr", "bookings"],
-    "sales": ["revenue", "income", "turnover", "bookings", "amount"],
+    "revenue": ["sales", "income", "turnover", "earnings", "gross", "arr", "mrr", "bookings", "make", "made", "earn", "earned", "sell", "sold"],
+    "sales": ["revenue", "income", "turnover", "bookings", "amount", "sell", "sold", "make", "made"],
     "cost": ["expense", "expenses", "spend", "spending", "opex", "cogs", "budget", "payroll"],
     "expense": ["cost", "costs", "spend", "spending", "opex", "budget", "overhead"],
     "profit": ["net", "margin", "ebitda", "earnings", "income", "gain"],
@@ -460,37 +460,91 @@ def _match_column(query_lower: str, columns: list[str]) -> list[tuple[float, str
     return scored
 
 
-def _detect_row_filters(query_lower: str, table: ParsedTable) -> tuple[list[dict[str, str]], list[str]]:
-    """Detect value filters mentioned in the query (e.g. 'in APAC', 'for Engineering', 'status Overdue', 'Maria')."""
+def _metric_label(prefix: str, col: str) -> str:
+    if col.lower().startswith(prefix.lower() + " ") or col.lower() == prefix.lower():
+        return col
+    return f"{prefix} {col}"
+
+
+def build_workbook_executive_summary(tables_with_doc: list[tuple[str, str, ParsedTable]]) -> str:
+    """Build a crisp executive summary covering every sheet, key totals, leaders, and growth trends."""
+    if not tables_with_doc:
+        return ""
+    _, fname, _ = tables_with_doc[0]
+    lines: list[str] = [f"**Executive Workbook Analysis: `{fname}`** ({len(tables_with_doc)} sheet/table{'s' if len(tables_with_doc) != 1 else ''})\n"]
+    for idx, (_, _, tbl) in enumerate(tables_with_doc, start=1):
+        cite = f"[{min(idx, len(tables_with_doc))}]"
+        lines.append(f"**{idx}. Sheet `{tbl.sheet_name}`** ({tbl.total_row_count} rows · {len(tbl.headers)} columns) {cite}")
+        primary = _pick_primary_metric(tbl)
+        if primary:
+            entries = _get_col_numbers(tbl, primary)
+            if entries:
+                vals = [e[2] for e in entries]
+                cur = tbl.currency_symbols.get(primary)
+                is_pct = primary in tbl.percent_columns
+                top_e = max(entries, key=lambda e: e[2])
+                low_e = min(entries, key=lambda e: e[2])
+                if is_pct:
+                    lines.append(f"- **{_metric_label('Average', primary)}:** {format_business_number(mean(vals), cur, True)} (Range: {format_business_number(low_e[2], cur, True)} to {format_business_number(top_e[2], cur, True)}) {cite}")
+                else:
+                    lines.append(f"- **{_metric_label('Total', primary)}:** {format_business_number(sum(vals), cur, False)} (Avg: {format_business_number(mean(vals), cur, False)}) {cite}")
+                    lines.append(f"- **Leader:** {_row_label(tbl, top_e[1], top_e[0])} ({format_business_number(top_e[2], cur, False)}) · **Lowest:** {_row_label(tbl, low_e[1], low_e[0])} ({format_business_number(low_e[2], cur, False)}) {cite}")
+        # Check secondary percent metric (e.g. Profit Margin)
+        for pct_col in tbl.percent_columns[:1]:
+            if pct_col != primary:
+                p_vals = [e[2] for e in _get_col_numbers(tbl, pct_col)]
+                if p_vals:
+                    lines.append(f"- **{_metric_label('Average', pct_col)}:** {format_business_number(mean(p_vals), None, True)} {cite}")
+        # Check period trend
+        period_cols = [c for c in tbl.numeric_columns if any(p.match(c.strip()) for p in _PERIOD_PATTERNS)]
+        if len(period_cols) >= 2:
+            c1, c2 = period_cols[0], period_cols[-1]
+            s1 = sum(e[2] for e in _get_col_numbers(tbl, c1))
+            s2 = sum(e[2] for e in _get_col_numbers(tbl, c2))
+            cur = tbl.currency_symbols.get(c1) or tbl.currency_symbols.get(c2)
+            if s1 != 0:
+                chg = (s2 - s1) / abs(s1) * 100.0
+                sign = "+" if chg >= 0 else ""
+                lines.append(f"- **Growth ({c1} → {c2}):** {format_business_number(s1, cur)} → {format_business_number(s2, cur)} ({sign}{chg:.1f}%) {cite}")
+        lines.append("")
+    return "\n".join(lines).strip()
+
+
+def _detect_row_filters(query_lower: str, table: ParsedTable) -> tuple[list[dict[str, str]], list[str], dict[str, list[str]]]:
+    """Detect value filters mentioned in the query (supporting multiple values in the same column like 'North America vs APAC')."""
     matched_filters: list[tuple[str, str]] = []
     candidate_cols = list(dict.fromkeys(([table.label_column] if table.label_column else []) + table.categorical_columns + [c for c in table.headers if c not in table.numeric_columns]))
 
     for col in candidate_cols:
         unique_vals = list(dict.fromkeys(r.get(col, "").strip() for r in table.rows if r.get(col, "").strip()))
-        # Check longer values first so "North America" matches before "North"
         unique_vals.sort(key=len, reverse=True)
+        matched_spans: list[str] = []
         for val in unique_vals:
             v_low = val.lower()
             if len(v_low) < 2:
                 continue
+            if any(v_low in prev for prev in matched_spans):
+                continue
             if re.search(rf"\b{re.escape(v_low)}\b", query_lower):
                 matched_filters.append((col, val))
-                break
+                matched_spans.append(v_low)
 
     if not matched_filters:
-        return table.rows, []
+        return table.rows, [], {}
 
-    # Group filters by column (OR within same column e.g. "APAC vs EMEA", AND across different columns e.g. "APAC Enterprise")
-    by_col: dict[str, set[str]] = defaultdict(set)
+    by_col_vals: dict[str, list[str]] = defaultdict(list)
+    by_col_low: dict[str, set[str]] = defaultdict(set)
     for col, val in matched_filters:
-        by_col[col].add(val.lower())
+        if val.lower() not in by_col_low[col]:
+            by_col_low[col].add(val.lower())
+            by_col_vals[col].append(val)
 
     filtered = [
         r for r in table.rows
-        if all(r.get(col, "").strip().lower() in allowed for col, allowed in by_col.items())
+        if all(r.get(col, "").strip().lower() in allowed for col, allowed in by_col_low.items())
     ]
-    filter_desc = [f"{col} = {', '.join(sorted(vals))}" for col, vals in by_col.items()]
-    return (filtered if filtered else table.rows), (filter_desc if filtered else [])
+    filter_desc = [f"{col} = {', '.join(vals)}" for col, vals in by_col_vals.items()]
+    return (filtered if filtered else table.rows), (filter_desc if filtered else []), (dict(by_col_vals) if filtered else {})
 
 
 def answer_tabular_question(
@@ -524,7 +578,7 @@ def answer_tabular_question(
     is_min = bool(re.search(r"\b(lowest|worst|smallest|least|minimum|min|bottom\s*\d*)\b", q_lower))
     is_count = bool(re.search(r"\b(how\s+many|count\s+of|number\s+of\s+(?:rows|records|deals|employees|items|orders|invoices|customers|products|entries))\b", q_lower))
     is_groupby = bool(re.search(r"\b(breakdown|group\s*by|grouped\s+by|per\s+[a-z]+|by\s+[a-z]+|each\s+[a-z]+)\b", q_lower))
-    is_compare = bool(re.search(r"\b(compare|comparison|versus|\bvs\.?\b|growth|trend|change\s+from|difference\s+between)\b", q_lower))
+    is_compare = bool(re.search(r"\b(compare|comparison|versus|\bvs\.?\b|growth|trend|change\s+from|difference\s+between|higher\s+than|greater\s+than|more\s+than|lower\s+than|less\s+than|bigger\s+than|better\s+than)\b", q_lower))
     is_filter_list = bool(re.search(r"\b(show\s+all|list\s+all|which\s+(?:rows|deals|invoices|employees|items|orders|regions|products|departments)|where\s+[a-z]+\s+is)\b", q_lower))
 
     # Score which table best fits the user query
@@ -537,12 +591,13 @@ def answer_tabular_question(
         col_matches = _match_column(q_lower, tbl.headers)
         if col_matches:
             sc += col_matches[0][0] * 1.5
-        _, filter_desc = _detect_row_filters(q_lower, tbl)
-        if filter_desc:
-            sc += 2.2 * len(filter_desc)
-        # Prefer tables with numeric columns for math queries
+        _, filter_desc_tmp, _ = _detect_row_filters(q_lower, tbl)
+        if filter_desc_tmp:
+            sc += 2.2 * len(filter_desc_tmp)
         if (is_sum or is_avg or is_max or is_min or is_compare) and tbl.numeric_columns:
             sc += 0.5
+        if (is_max or is_min or is_sum or is_avg) and re.search(r"\b(deal|deals|row|rows|record|records|entry|item|sale|sales|order|orders|invoice|invoices|performer|account|one)\b", q_lower) and tbl.numeric_columns:
+            sc += 0.8
         if sc > best_tbl_score:
             best_tbl_score = sc
             best_entry = (doc_id, fname, tbl)
@@ -551,26 +606,61 @@ def answer_tabular_question(
         return None
     doc_id, fname, table = best_entry
 
-    rows_filtered, filter_desc = _detect_row_filters(q_lower, table)
+    rows_filtered, filter_desc, by_col_vals = _detect_row_filters(q_lower, table)
     filter_note = f" (filtered by {', '.join(filter_desc)})" if filter_desc else ""
     num_col_matches = _match_column(q_lower, table.numeric_columns)
     cat_col_matches = _match_column(q_lower, table.categorical_columns)
     all_col_matches = _match_column(q_lower, table.headers)
 
-    # Check if this is truly a tabular query (either explicit math/breakdown/count OR matched a specific entity/column in the table)
     has_tabular_signal = (
         is_sum or is_avg or is_max or is_min or is_count or is_groupby or is_compare or is_filter_list
-        or (bool(filter_desc) and bool(all_col_matches))
+        or bool(filter_desc)
     )
     if not has_tabular_signal:
         return None
 
-    # Avoid hijacking out-of-scope questions like "What was Q4 2024 net profit in euros?" when neither metric nor filter matched!
     if best_tbl_score < 1.0 and not is_count:
         return None
 
     target_metric = num_col_matches[0][1] if num_col_matches else _pick_primary_metric(table)
     sheet_ref = f"`{fname}` — Sheet **{table.sheet_name}**"
+
+    # 0. Compare two entities/groups in the same column (e.g. "Is North America higher than APAC?", "Compare APAC vs EMEA")
+    multi_val_col = next((c for c, vals in by_col_vals.items() if len(vals) >= 2), None)
+    if multi_val_col and is_compare and target_metric:
+        # Preserve mention order from the user's question (so "Is A higher than B?" checks A vs B!)
+        mentioned = sorted(by_col_vals[multi_val_col], key=lambda v: q_lower.find(v.lower()))
+        v_a, v_b = mentioned[0], mentioned[1]
+        rows_a = [r for r in table.rows if r.get(multi_val_col, "").strip().lower() == v_a.lower()]
+        rows_b = [r for r in table.rows if r.get(multi_val_col, "").strip().lower() == v_b.lower()]
+        nums_a = [e[2] for e in _get_col_numbers(table, target_metric, rows_a)]
+        nums_b = [e[2] for e in _get_col_numbers(table, target_metric, rows_b)]
+        if nums_a and nums_b:
+            cur = table.currency_symbols.get(target_metric)
+            is_pct = target_metric in table.percent_columns
+            val_a = mean(nums_a) if is_pct else sum(nums_a)
+            val_b = mean(nums_b) if is_pct else sum(nums_b)
+            diff = val_a - val_b
+            pct_diff = (abs(diff) / abs(val_b) * 100.0) if val_b != 0 else 0.0
+            agg_lbl = "Average" if is_pct else "Total"
+
+            asks_lower = bool(re.search(r"\b(lower|less|smaller)\s+than\b", q_lower))
+            asks_higher = bool(re.search(r"\b(higher|greater|more|bigger|better)\s+than\b", q_lower))
+            is_yn = bool(re.match(r"^(is|are|does|did)\b", q_lower)) and (asks_higher or asks_lower)
+
+            verdict_prefix = ""
+            if is_yn:
+                truth = (val_a < val_b) if asks_lower else (val_a > val_b)
+                verdict_prefix = f"**{'Yes' if truth else 'No'}** — "
+
+            winner, loser = (v_a, v_b) if val_a >= val_b else (v_b, v_a)
+            ans = (
+                f"{verdict_prefix}**{winner}** leads **{loser}** in **{_metric_label(agg_lbl, target_metric)}** by "
+                f"**{format_business_number(abs(diff), cur, is_pct)}** ({pct_diff:.1f}%) ({sheet_ref}) [1]\n\n"
+                f"- **{v_a}:** {format_business_number(val_a, cur, is_pct)} ({len(nums_a)} rows) [1]\n"
+                f"- **{v_b}:** {format_business_number(val_b, cur, is_pct)} ({len(nums_b)} rows) [1]"
+            )
+            return ans, ans, doc_id, table.page_num, table.sheet_name
 
     # 1. Compare two columns (e.g. "Compare Q1 and Q4", "growth from Q1 to Q4")
     if is_compare and len(num_col_matches) >= 2:
@@ -679,13 +769,26 @@ def answer_tabular_question(
             ans = f"**{label_word} {k} by {target_metric}** ({sheet_ref}{filter_note}):\n\n" + "\n".join(lines)
             return ans, ans, doc_id, table.page_num, table.sheet_name
 
-    # 4. Exact Total / Sum / Average / Median
-    if (is_sum or is_avg) and target_metric:
+    # 4. Exact Total / Sum / Average / Median (or direct numeric metric lookup on filtered rows e.g. "Maria Santos's revenue" / "profit margin in APAC")
+    if (is_sum or is_avg or (bool(filter_desc) and bool(num_col_matches) and not is_count and not is_filter_list)) and target_metric:
         entries = _get_col_numbers(table, target_metric, rows_filtered)
         if entries:
             vals = [e[2] for e in entries]
             cur = table.currency_symbols.get(target_metric)
             is_pct = target_metric in table.percent_columns
+
+            # Single exact record cell lookup (e.g. "What is Maria Santos's revenue?")
+            if len(entries) == 1:
+                r_idx, row, val = entries[0]
+                lbl = _row_label(table, row, r_idx)
+                val_fmt = format_business_number(val, cur, is_pct)
+                detail = " | ".join(f"{c}: {v}" for c, v in row.items() if v)
+                ans = (
+                    f"**{lbl} — {target_metric}:** **{val_fmt}** ({sheet_ref}) [1]\n\n"
+                    f"- Full record: {detail} [1]"
+                )
+                return ans, ans, doc_id, table.page_num, table.sheet_name
+
             avg_s = format_business_number(mean(vals), cur, is_pct)
             med_s = format_business_number(median(vals), cur, is_pct)
             max_e = max(entries, key=lambda e: e[2])
@@ -695,16 +798,27 @@ def answer_tabular_question(
 
             if is_avg or is_pct:
                 ans = (
-                    f"**Average {target_metric}:** **{avg_s}** (Median: {med_s}) across **{len(vals)} rows** in {sheet_ref}{filter_note} [1]\n\n"
+                    f"**{_metric_label('Average', target_metric)}:** **{avg_s}** (Median: {med_s}) across **{len(vals)} rows** in {sheet_ref}{filter_note} [1]\n\n"
                     f"- **Range:** Lowest {min_s} → Highest {max_s} [1]"
                 )
             else:
                 sum_s = format_business_number(sum(vals), cur, False)
                 ans = (
-                    f"**Total {target_metric}:** **{sum_s}** across **{len(vals)} rows** in {sheet_ref}{filter_note} [1]\n\n"
+                    f"**{_metric_label('Total', target_metric)}:** **{sum_s}** across **{len(vals)} rows** in {sheet_ref}{filter_note} [1]\n\n"
                     f"- **Average:** {avg_s} | **Median:** {med_s} [1]\n"
                     f"- **Range:** Lowest {min_s} → Highest {max_s} [1]"
                 )
+            return ans, ans, doc_id, table.page_num, table.sheet_name
+
+    # 4b. Direct non-numeric cell lookup for a single matched entity (e.g. "What product does Claire Dubois sell?")
+    if filter_desc and len(rows_filtered) == 1 and all_col_matches and not is_count:
+        row = rows_filtered[0]
+        target_col = all_col_matches[0][1]
+        val = row.get(target_col, "").strip()
+        if val:
+            lbl = _row_label(table, row, 1)
+            detail = " | ".join(f"{c}: {v}" for c, v in row.items() if v)
+            ans = f"**{lbl} — {target_col}:** **{val}** ({sheet_ref}) [1]\n\n- Full record: {detail} [1]"
             return ans, ans, doc_id, table.page_num, table.sheet_name
 
     # 5. Count / Filtered Row Lookup
