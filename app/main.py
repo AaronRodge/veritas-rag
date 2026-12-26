@@ -3,7 +3,7 @@ from __future__ import annotations
 import hashlib
 import os
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Literal, Optional
 
@@ -12,7 +12,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
-from app.chunking import chunk_pages, extract_pages_from_pdf, extract_pages_from_text
+from app.chunking import chunk_pages, extract_pages_from_text
 from app.evaluator import run_benchmark
 from app.generator import (
     classify_query_intent,
@@ -21,6 +21,7 @@ from app.generator import (
     resolve_llm_provider,
     synthesize_answer,
 )
+from app.parsers import parse_uploaded_file
 from app.retriever import HybridRetriever
 from app.schemas import (
     Chunk,
@@ -28,11 +29,13 @@ from app.schemas import (
     EvalReport,
     IngestTextRequest,
     LatencyBreakdown,
+    ParsedTable,
     QueryRequest,
     QueryResponse,
     ReindexRequest,
     RetrievalHit,
 )
+from app.tabular_engine import answer_tabular_question
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 SAMPLE_DOCS_DIR = BASE_DIR / "sample_docs"
@@ -66,6 +69,8 @@ class StoredDocument:
     filename: str
     pages: list[tuple[int, str]]
     source_type: Literal["sample", "upload"]
+    file_format: str = "md"
+    tables: list[ParsedTable] = field(default_factory=list)
 
 
 class RAGStore:
@@ -89,6 +94,8 @@ class RAGStore:
                     filename=path.name,
                     pages=pages,
                     source_type="sample",
+                    file_format="md",
+                    tables=[],
                 )
         self.rebuild_index()
 
@@ -112,23 +119,30 @@ class RAGStore:
         filename: str,
         pages: list[tuple[int, str]],
         source_type: Literal["sample", "upload"] = "upload",
+        file_format: str = "txt",
+        tables: Optional[list[ParsedTable]] = None,
         doc_id: Optional[str] = None,
-        include_pages: bool = False,
+        include_payload: bool = False,
     ) -> DocumentSummary:
         if not pages:
-            raise HTTPException(status_code=400, detail="No readable text found in document.")
+            raise HTTPException(
+                status_code=400,
+                detail="No readable text or spreadsheet cells found in this file. If it's a scanned image PDF or password-protected Office file, export a text-selectable copy first.",
+            )
         assigned_id = doc_id or hashlib.sha1(f"{filename}:{time.time_ns()}".encode()).hexdigest()[:8]
         self.documents[assigned_id] = StoredDocument(
             doc_id=assigned_id,
             filename=filename,
             pages=pages,
             source_type=source_type,
+            file_format=file_format,
+            tables=list(tables or []),
         )
         self.rebuild_index()
-        return self.summarize_doc(assigned_id, include_pages=include_pages)
+        return self.summarize_doc(assigned_id, include_payload=include_payload)
 
     def ensure_ephemeral_docs(self, ephemeral_docs: list) -> None:
-        """Re-hydrate client-cached uploaded docs transparently if serverless cold-started a fresh worker."""
+        """Re-hydrate client-cached uploaded docs & tables transparently if serverless cold-started a fresh worker."""
         changed = False
         for edoc in ephemeral_docs:
             if edoc.doc_id not in self.documents and edoc.pages:
@@ -137,6 +151,8 @@ class RAGStore:
                     filename=edoc.filename,
                     pages=edoc.pages,
                     source_type=edoc.source_type,
+                    file_format=getattr(edoc, "file_format", "txt") or "txt",
+                    tables=list(getattr(edoc, "tables", None) or []),
                 )
                 changed = True
         if changed:
@@ -156,10 +172,18 @@ class RAGStore:
             self.rebuild_index()
         return len(sample_ids)
 
-    def summarize_doc(self, doc_id: str, include_pages: bool = False) -> DocumentSummary:
+    def summarize_doc(self, doc_id: str, include_payload: bool = False) -> DocumentSummary:
         doc = self.documents[doc_id]
         doc_chunks = [c for c in self.chunks if c.doc_id == doc_id]
         char_count = sum(len(text) for _, text in doc.pages)
+        row_count = sum(t.total_row_count for t in doc.tables)
+        compact_tables = None
+        if include_payload and doc.tables:
+            # Cap ephemeral rows safely per table so serverless sync payload stays fast & compact
+            compact_tables = [
+                t.model_copy(update={"rows": t.rows[:400]})
+                for t in doc.tables
+            ]
         return DocumentSummary(
             doc_id=doc.doc_id,
             filename=doc.filename,
@@ -167,7 +191,11 @@ class RAGStore:
             chunk_count=len(doc_chunks),
             char_count=char_count,
             source_type=doc.source_type,
-            extracted_pages=doc.pages if include_pages else None,
+            file_format=doc.file_format,
+            table_count=len(doc.tables),
+            row_count=row_count,
+            extracted_pages=doc.pages if include_payload else None,
+            extracted_tables=compact_tables,
         )
 
     def list_documents(self) -> list[DocumentSummary]:
@@ -176,13 +204,22 @@ class RAGStore:
     def uploaded_doc_ids(self) -> list[str]:
         return [d.doc_id for d in self.documents.values() if d.source_type == "upload"]
 
+    def scoped_tables(self, allowed_doc_ids: Optional[set[str]] = None) -> list[tuple[str, str, ParsedTable]]:
+        out: list[tuple[str, str, ParsedTable]] = []
+        for doc in self.documents.values():
+            if allowed_doc_ids is not None and doc.doc_id not in allowed_doc_ids:
+                continue
+            for tbl in doc.tables:
+                out.append((doc.doc_id, doc.filename, tbl))
+        return out
+
 
 store = RAGStore()
 
 app = FastAPI(
-    title="VeritasRAG — Hybrid RAG Engine",
-    description="Production-style Hybrid RAG (BM25 + Dense Embeddings + RRF) with inline citations, abstention guardrails & automated eval.",
-    version="1.2.0",
+    title="VeritasRAG — Universal Document & Business Analytics RAG Engine",
+    description="Hybrid RAG (BM25 + Dense Embeddings + RRF + Stage-2 Reranker) + Exact Excel/CSV Tabular Analytics supporting PDF, Word, Excel, PowerPoint, CSV, JSON & Markdown.",
+    version="1.4.0",
 )
 
 app.add_middleware(
@@ -202,6 +239,7 @@ def health() -> dict:
         "chunks": len(store.chunks),
         "chunk_size": store.chunk_size,
         "chunk_overlap": store.chunk_overlap,
+        "supported_formats": ["pdf", "docx", "doc", "xlsx", "xlsm", "xls", "csv", "tsv", "pptx", "md", "txt", "json", "html", "rtf"],
         **llm_status,
     }
 
@@ -222,25 +260,40 @@ async def ingest_file(file: UploadFile = File(...)) -> DocumentSummary:
     raw = await file.read()
     if not raw:
         raise HTTPException(status_code=400, detail="Uploaded file is empty.")
-    if len(raw) > 10 * 1024 * 1024:
-        raise HTTPException(status_code=413, detail="File exceeds 10MB demo limit.")
+    if len(raw) > 15 * 1024 * 1024:
+        raise HTTPException(status_code=413, detail="File exceeds 15MB demo limit.")
 
-    if filename.lower().endswith(".pdf"):
-        pages = extract_pages_from_pdf(raw)
-    else:
-        try:
-            text = raw.decode("utf-8")
-        except UnicodeDecodeError:
-            text = raw.decode("latin-1", errors="ignore")
-        pages = extract_pages_from_text(text)
+    try:
+        parsed = parse_uploaded_file(filename, raw)
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Could not parse '{filename}' ({type(exc).__name__}). Make sure the file is not corrupted or password-protected.",
+        ) from exc
 
-    return store.add_document(filename=filename, pages=pages, source_type="upload", include_pages=True)
+    return store.add_document(
+        filename=parsed.filename,
+        pages=parsed.pages,
+        source_type="upload",
+        file_format=parsed.file_format,
+        tables=parsed.tables,
+        include_payload=True,
+    )
 
 
 @app.post("/api/ingest/text", response_model=DocumentSummary)
 def ingest_text(payload: IngestTextRequest) -> DocumentSummary:
     pages = extract_pages_from_text(payload.content)
-    return store.add_document(filename=payload.filename, pages=pages, source_type="upload", include_pages=True)
+    fmt = "md" if payload.filename.lower().endswith(".md") else "txt"
+    return store.add_document(
+        filename=payload.filename,
+        pages=pages,
+        source_type="upload",
+        file_format=fmt,
+        include_payload=True,
+    )
 
 
 @app.delete("/api/documents/{doc_id}")
@@ -287,15 +340,12 @@ def query_rag(payload: QueryRequest) -> QueryResponse:
     t_start = time.perf_counter()
     intent = classify_query_intent(payload.query, history=payload.history)
 
-    # Determine target document scope cleanly
     allowed_ids: Optional[set[str]] = None
     if payload.doc_ids:
         valid = {d for d in payload.doc_ids if d in store.documents}
         if valid:
             allowed_ids = valid
 
-    # When the user asks holistically about "the document" / "this pdf" / profile fit and has uploaded a file,
-    # focus cleanly on their most recent uploaded document unless they explicitly scoped otherwise.
     if allowed_ids is None and intent in ("evaluate_doc", "summarize_doc", "profile_fit"):
         uploaded = store.uploaded_doc_ids()
         if uploaded:
@@ -315,6 +365,16 @@ def query_rag(payload: QueryRequest) -> QueryResponse:
     has_live_llm = resolved_provider in ("openai", "gemini", "ai_gateway") and bool(resolved_key)
     entity_tokens = store.retriever._infer_subject_entity_tokens(allowed_ids)
     full_doc_llm_bypass = False
+    computed_analytics_answer: Optional[str] = None
+    computed_analytics_block: Optional[str] = None
+
+    # Check exact Python Tabular Analytics engine whenever structured Excel/CSV/Word/PPTX tables exist in scope
+    tables_in_scope = store.scoped_tables(allowed_ids)
+    tabular_result = None
+    if tables_in_scope and intent in ("factual_rag", "yes_no_check"):
+        tabular_result = answer_tabular_question(payload.query, tables_in_scope)
+        if tabular_result:
+            computed_analytics_answer, computed_analytics_block, _, _, _ = tabular_result
 
     if intent in ("general_chat", "list_docs"):
         hits = []
@@ -338,7 +398,36 @@ def query_rag(payload: QueryRequest) -> QueryResponse:
             api_key=resolved_key,
             allowed_doc_ids=allowed_ids,
         )
-        # For yes/no checks on a compact focused document (<= 14 chunks), inspect ALL chunks so we never falsely say "No" to a skill on page 2!
+
+        # If exact tabular analytics matched a specific sheet/table, promote that sheet's digest chunk to [1] for crisp proof citations
+        if tabular_result:
+            _, _, t_doc_id, t_page_num, _ = tabular_result
+            confidence = max(confidence, 0.94)
+            emb_backend = "exact-tabular+hybrid-rrf"
+            sheet_chunks = [c for c in store.chunks if c.doc_id == t_doc_id and c.page == t_page_num]
+            if sheet_chunks:
+                digest_chunk = sheet_chunks[0]
+                hits = [h for h in hits if h.chunk_id != digest_chunk.chunk_id]
+                hits.insert(
+                    0,
+                    RetrievalHit(
+                        rank=1,
+                        citation_index=1,
+                        chunk_id=digest_chunk.chunk_id,
+                        doc_id=digest_chunk.doc_id,
+                        filename=digest_chunk.filename,
+                        page=digest_chunk.page,
+                        text=digest_chunk.text,
+                        rrf_score=1.0,
+                        bm25_score=0.0,
+                        dense_score=1.0,
+                        matched_terms=[],
+                    ),
+                )
+                for idx_pos, h in enumerate(hits, start=1):
+                    h.rank = idx_pos
+                    h.citation_index = idx_pos
+
         if (has_live_llm or intent == "yes_no_check") and allowed_ids is not None:
             scoped_chunks = [c for c in store.chunks if c.doc_id in allowed_ids]
             if 0 < len(scoped_chunks) <= 14:
@@ -381,6 +470,8 @@ def query_rag(payload: QueryRequest) -> QueryResponse:
         entity_tokens=entity_tokens,
         vocabulary=store.retriever.bm25.vocabulary,
         full_doc_llm_bypass=full_doc_llm_bypass,
+        computed_analytics_answer=computed_analytics_answer,
+        computed_analytics_block=computed_analytics_block,
     )
     t_end = time.perf_counter()
 

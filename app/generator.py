@@ -124,7 +124,7 @@ def references_single_uploaded_doc(query: str) -> bool:
     q = query.lower()
     return bool(
         re.search(
-            r"\b(the|this|my)\s+(document|doc|file|pdf|resume|cv|handbook|paper|report|upload)\b|\b(rate|summarize|review|grade|explain)\s+it\b",
+            r"\b(the|this|my)\s+(document|doc|docx|file|pdf|resume|cv|handbook|paper|report|upload|excel|spreadsheet|workbook|sheet|csv|table|deck|slides|presentation|contract|proposal)\b|\b(rate|summarize|review|grade|explain)\s+it\b",
             q,
         )
     )
@@ -163,7 +163,7 @@ def classify_query_intent(query: str, history: Optional[list[ChatTurn]] = None) 
     )
     has_doc_ref = bool(
         re.search(
-            r"\b(document|documents|doc|docs|file|files|pdf|resume|cv|handbook|paper|report|this|it)\b",
+            r"\b(document|documents|doc|docs|docx|file|files|pdf|resume|cv|handbook|paper|report|excel|spreadsheet|workbook|sheet|csv|deck|slides|presentation|contract|proposal|this|it)\b",
             q,
         )
     )
@@ -180,13 +180,13 @@ def classify_query_intent(query: str, history: Optional[list[ChatTurn]] = None) 
         r"\b(summ?arize|summary|tl;?dr|overview|key\s+takeaways?|main\s+points?|main\s+topics?|highlights?|gist)\b",
         q,
     ) or re.search(
-        r"\bwhat\s+(is|are)\s+(this|the|my)\s+(document|doc|file|pdf|resume|cv|handbook|paper|report)\s+(about|covering|saying)\b",
+        r"\bwhat\s+(is|are)\s+(this|the|my)\s+(document|doc|docx|file|pdf|resume|cv|handbook|paper|report|excel|spreadsheet|workbook|sheet|csv|deck|slides|presentation|contract|proposal)\s+(about|covering|saying)\b",
         q,
     ) or re.search(
-        r"\bwhat\s+does\s+(this|the|my)\s+(document|doc|file|pdf|resume|cv)\s+(say|cover|contain|talk\s+about)\b",
+        r"\bwhat\s+does\s+(this|the|my)\s+(document|doc|docx|file|pdf|resume|cv|excel|spreadsheet|workbook|sheet|csv|deck|contract)\s+(say|cover|contain|talk\s+about|show)\b",
         q,
     ) or re.search(
-        r"\b(explain|break\s+down)\s+(this|the|my)\s+(document|doc|file|pdf|resume|cv)\b",
+        r"\b(explain|break\s+down|interpret|analyze|analyse)\s+(this|the|my)\s+(document|doc|docx|file|pdf|resume|cv|excel|spreadsheet|workbook|sheet|csv|table|deck|slides|contract|report|file)\b",
         q,
     ):
         return "summarize_doc"
@@ -859,16 +859,24 @@ def _call_external_llm(
     api_key: str,
     intent: QueryIntent = "factual_rag",
     history: Optional[list[ChatTurn]] = None,
+    computed_analytics_block: Optional[str] = None,
 ) -> tuple[Optional[str], Optional[str], Optional[str]]:
     """Call OpenAI, Gemini, or Vercel AI Gateway. Returns (text, model_tag, error_hint)."""
     context_blocks = [
-        f"[{h.citation_index}] Source: {h.filename} (Page {h.page}, Chunk {h.chunk_id})\n{h.text}"
+        f"[{h.citation_index}] Source: {h.filename} (Page/Sheet {h.page}, Chunk {h.chunk_id})\n{h.text}"
         for h in hits
     ]
     system_prompt = HOLISTIC_SYSTEM_PROMPT if intent in ("evaluate_doc", "summarize_doc", "profile_fit") else FACTUAL_SYSTEM_PROMPT
     history_block = _format_history_block(history)
+    analytics_prefix = (
+        f"EXACT PYTHON-VERIFIED TABLE CALCULATIONS (trust these exact totals/averages/counts over mental math):\n"
+        f"{computed_analytics_block}\n\n"
+        if computed_analytics_block
+        else ""
+    )
     user_prompt = (
         f"{history_block}"
+        f"{analytics_prefix}"
         "DOCUMENT EXCERPTS:\n"
         + "\n\n---\n\n".join(context_blocks)
         + f"\n\nUSER QUESTION:\n{query}\n\n"
@@ -962,31 +970,33 @@ def synthesize_answer(
     entity_tokens: Optional[set[str]] = None,
     vocabulary: Optional[set[str]] = None,
     full_doc_llm_bypass: bool = False,
+    computed_analytics_answer: Optional[str] = None,
+    computed_analytics_block: Optional[str] = None,
 ) -> tuple[str, bool, Optional[str], float, str, Optional[str]]:
     """Generate a citation-grounded answer or abstain cleanly when factual evidence is insufficient."""
     if intent == "general_chat":
         loaded = ", ".join(f"`{f}`" for f in (all_filenames or [])[:4]) or "no files yet"
         msg = (
-            f"Hi! I'm **VeritasRAG** — I answer questions strictly from your uploaded documents with inline citations.\n\n"
+            f"Hi! I'm **VeritasRAG** — I read PDF, Word (`.docx`/`.doc`), Excel (`.xlsx`/`.xls`), CSV, PowerPoint (`.pptx`), JSON & Markdown with exact inline citations.\n\n"
             f"**Currently indexed:** {loaded}\n\n"
             "Try asking me:\n"
-            "- **Direct questions** (*\"Where did Aaron study?\"*, *\"Does he know Python?\"*, *\"What triggers ERR_VEC_503?\"*)\n"
-            "- **Assessments & ratings** (*\"Rate this document 1–10\"*, *\"Is he a good fit for an AI Engineer role?\"*)\n"
-            "- **Summaries & lists** (*\"Summarize this PDF\"*, *\"List all error codes\"*)"
+            "- **Excel & business math** (*\"What is the total revenue?\"*, *\"Breakdown by region\"*, *\"Compare Q1 vs Q4\"*)\n"
+            "- **Direct & Yes/No checks** (*\"Where did Aaron study?\"*, *\"Does he know Python?\"*, *\"What are the termination terms?\"*)\n"
+            "- **Summaries, ratings & role fit** (*\"Summarize this workbook\"*, *\"Rate this document 1–10\"*)"
         )
         return msg, False, None, 1.0, "assistant-guide", None
 
     if intent == "list_docs":
         files = all_filenames or []
         if not files:
-            return "There are currently no documents indexed. Drop a PDF, Markdown, or TXT file on the left to add one.", False, None, 1.0, "catalog-index", None
+            return "There are currently no documents indexed. Drop a PDF, Word, Excel, PowerPoint, or CSV file on the left to add one.", False, None, 1.0, "catalog-index", None
         listed = "\n".join(f"- `{f}`" for f in files)
-        return f"Here are the **{len(files)} document(s)** currently indexed:\n\n{listed}\n\nYou can ask me to summarize, rate, verify facts, or evaluate any of them.", False, None, 1.0, "catalog-index", None
+        return f"Here are the **{len(files)} document(s)** currently indexed:\n\n{listed}\n\nYou can ask me to summarize, calculate Excel totals/breakdowns, rate, or verify facts across any of them.", False, None, 1.0, "catalog-index", None
 
     resolved_provider, resolved_key, _ = resolve_llm_provider(provider, api_key)
     has_live_llm = resolved_provider in ("openai", "gemini", "ai_gateway") and bool(resolved_key)
 
-    if intent == "factual_rag" and (not hits or (confidence < min_confidence and not (has_live_llm and full_doc_llm_bypass))):
+    if intent == "factual_rag" and not computed_analytics_answer and (not hits or (confidence < min_confidence and not (has_live_llm and full_doc_llm_bypass))):
         reason = (
             f"Top retrieval confidence ({confidence:.2f}) fell below guardrail threshold ({min_confidence:.2f}). "
             "Abstaining to prevent hallucination."
@@ -1006,9 +1016,10 @@ def synthesize_answer(
             api_key=resolved_key,
             intent=intent,
             history=history,
+            computed_analytics_block=computed_analytics_block,
         )
         if llm_out and model_tag:
-            abstained = intent == "factual_rag" and "insufficient grounded evidence" in llm_out.lower()
+            abstained = intent == "factual_rag" and not computed_analytics_answer and "insufficient grounded evidence" in llm_out.lower()
             grounding = 1.0 if abstained else _compute_grounding_score(llm_out, hits, intent=intent)
             return (
                 llm_out,
@@ -1019,7 +1030,7 @@ def synthesize_answer(
                 None,
             )
         llm_notice = err_hint
-        if intent == "factual_rag" and confidence < min_confidence:
+        if intent == "factual_rag" and not computed_analytics_answer and confidence < min_confidence:
             reason = f"Top retrieval confidence ({confidence:.2f}) fell below guardrail threshold ({min_confidence:.2f})."
             return (
                 "Insufficient grounded evidence in the indexed documents to answer this question reliably.",
@@ -1029,6 +1040,9 @@ def synthesize_answer(
                 "abstention-guardrail",
                 llm_notice,
             )
+
+    if computed_analytics_answer and intent == "factual_rag":
+        return computed_analytics_answer, False, None, 1.0, "local-tabular-analytics", llm_notice
 
     if intent == "evaluate_doc":
         answer, grounding = _local_evaluate_document(query, hits, history=history)

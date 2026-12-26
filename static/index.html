@@ -828,10 +828,10 @@
           </div>
 
           <div class="dropzone" id="dropzone">
-            <div class="dropzone-icon">📄</div>
-            <div class="dropzone-title">Drop a PDF, Markdown, or TXT</div>
-            <div class="dropzone-sub">or click to browse your Mac</div>
-            <input type="file" id="file-input" accept=".pdf,.md,.txt,.csv,.json" hidden />
+            <div class="dropzone-icon">📊</div>
+            <div class="dropzone-title">Drop PDF, Word, Excel, PowerPoint, CSV</div>
+            <div class="dropzone-sub">.pdf, .docx, .doc, .xlsx, .xls, .csv, .pptx, .json, .md, .txt</div>
+            <input type="file" id="file-input" accept=".pdf,.docx,.doc,.xlsx,.xlsm,.xls,.csv,.tsv,.pptx,.md,.txt,.json,.html,.htm,.rtf" hidden />
           </div>
 
           <div class="scope-bar" id="scope-bar">
@@ -928,8 +928,8 @@
           <div class="welcome" id="welcome-view">
             <h1>Ask your docs. <span>See the proof.</span></h1>
             <p>
-              Upload any PDF on the left — then ask for <strong>summaries, 1–10 document ratings, or exact facts</strong>.
-              Every answer cites its source paragraph and <strong>refuses to guess</strong> on out-of-scope facts.
+              Upload <strong>PDF, Word (.docx/.doc), Excel (.xlsx/.xls), CSV, or PowerPoint (.pptx)</strong> on the left —
+              ask for <strong>exact Excel totals/breakdowns, contract clauses, summaries, or 1–10 ratings</strong> with zero guessing.
             </p>
             <div class="prompt-grid">
               <div class="prompt-card" data-q="Summarize the document and highlight the key takeaways">
@@ -1192,18 +1192,22 @@
         return;
       }
 
-      // Sort uploaded files to the top so user's own PDFs are always immediately visible
+      // Sort uploaded files to the top so user's own files are always immediately visible
       const sortedDocs = [...docs].sort((a, b) => (a.source_type === "upload" ? -1 : 1) - (b.source_type === "upload" ? -1 : 1));
       el("doc-list").innerHTML = sortedDocs.map(d => {
         const isFocused = d.doc_id === focusedDocId;
+        const fmtTag = (d.file_format || (d.source_type === "sample" ? "md" : "file")).toUpperCase();
+        const unitMeta = d.table_count > 0
+          ? `${d.table_count} sheet${d.table_count === 1 ? "" : "s"} &middot; ${d.row_count} rows`
+          : `${d.pages}p &middot; ${d.chunk_count} slices`;
         return `
           <div class="doc-item ${isFocused ? "focused" : ""}" onclick="toggleFocusDoc('${d.doc_id}')">
             <div class="doc-info">
               <div class="doc-name" title="${escapeHtml(d.filename)}">${escapeHtml(d.filename)}</div>
               <div class="doc-meta">
-                <span class="tag ${d.source_type === "sample" ? "tag-sample" : "tag-upload"}">${d.source_type === "sample" ? "sample" : "uploaded"}</span>
+                <span class="tag ${d.source_type === "sample" ? "tag-sample" : "tag-upload"}">${escapeHtml(fmtTag)}</span>
                 ${isFocused ? '<span class="tag tag-focus">focused</span>' : ""}
-                <span>${d.pages}p &middot; ${d.chunk_count} slices</span>
+                <span>${unitMeta}</span>
               </div>
             </div>
             <button class="btn-x" onclick="event.stopPropagation(); removeDoc('${d.doc_id}')" title="Remove file">&times;</button>
@@ -1246,6 +1250,9 @@
             chunk_count: Math.max(1, Math.ceil(cu.pages.reduce((s, p) => s + p[1].length, 0) / 520)),
             char_count: cu.pages.reduce((s, p) => s + p[1].length, 0),
             source_type: "upload",
+            file_format: cu.file_format || "file",
+            table_count: (cu.tables || []).length,
+            row_count: (cu.tables || []).reduce((s, t) => s + (t.total_row_count || (t.rows || []).length), 0),
           });
         }
       }
@@ -1274,9 +1281,9 @@
       const form = new FormData();
       form.append("file", file);
       const titleEl = el("dropzone").querySelector(".dropzone-title");
-      titleEl.textContent = `Reading ${file.name}...`;
+      titleEl.textContent = `Parsing ${file.name}...`;
       const res = await fetch("/api/ingest/file", { method: "POST", body: form });
-      titleEl.textContent = "Drop a PDF, Markdown, or TXT";
+      titleEl.textContent = "Drop PDF, Word, Excel, PowerPoint, CSV";
       if (!res.ok) {
         const err = await res.json();
         alert(err.detail || "Upload failed");
@@ -1290,12 +1297,16 @@
           filename: doc.filename,
           pages: doc.extracted_pages,
           source_type: "upload",
+          file_format: doc.file_format || "file",
+          tables: doc.extracted_tables || [],
         });
       }
-      // Auto-focus newly uploaded file so follow-up questions like "rate this document" target it cleanly!
       focusedDocId = doc.doc_id;
       await refreshStatus();
-      appendSystemNote(`Indexed & focused on "${doc.filename}" (${doc.pages} page${doc.pages === 1 ? "" : "s"}, ${doc.chunk_count} slices). Ask to summarize, rate 1–10, or look up any detail!`);
+      const extra = doc.table_count > 0
+        ? `${doc.table_count} sheet${doc.table_count === 1 ? "" : "s"}, ${doc.row_count} data rows with exact math analytics`
+        : `${doc.pages} page${doc.pages === 1 ? "" : "s"}, ${doc.chunk_count} slices`;
+      appendSystemNote(`Indexed & focused on "${doc.filename}" (${extra}). Ask for totals, breakdowns, summaries, ratings, or specific clauses!`);
     }
 
     function appendSystemNote(msg) {
@@ -1460,6 +1471,8 @@
 
         const badge = data.abstained
           ? `<span class="trust-badge trust-stop">🛡️ Refused to Guess · Anti-Hallucination Guardrail</span>`
+          : data.provider_used === "local-tabular-analytics"
+          ? `<span class="trust-badge trust-ok">📊 Exact Table Analytics · 100% Math-Verified</span>`
           : data.intent === "evaluate_doc"
           ? `<span class="trust-badge trust-ok">⭐ Grounded Document Review · ${(data.grounding_score * 100).toFixed(0)}% Cited</span>`
           : data.intent === "summarize_doc"

@@ -145,6 +145,39 @@ CONCEPT_GROUPS: list[tuple[set[str], list[str]]] = [
             "latency", "sla", "milliseconds", "p95", "p99", "5xx",
         ],
     ),
+    (
+        {
+            "revenue", "sales", "turnover", "bookings", "arr", "mrr", "income",
+            "margin", "ebitda", "roi", "financial", "financials", "earnings",
+        },
+        [
+            "revenue", "sales", "income", "profit", "margin", "ebitda",
+            "arr", "mrr", "total", "quarter", "growth", "bookings",
+        ],
+    ),
+    (
+        {
+            "expense", "expenses", "spend", "spending", "opex", "capex",
+            "budget", "payroll", "overhead", "burn", "cogs",
+        },
+        [
+            "expense", "expenses", "cost", "costs", "budget", "spend",
+            "opex", "payroll", "overhead", "total", "department",
+        ],
+    ),
+    (
+        {
+            "contract", "agreement", "clause", "clauses", "termination",
+            "terminate", "renewal", "renew", "liability", "indemnity", "nda",
+            "confidentiality", "payment", "invoice", "invoices", "terms",
+            "deadline", "penalty", "obligation", "obligations", "warranty",
+        },
+        [
+            "contract", "agreement", "clause", "termination", "renewal",
+            "liability", "indemnity", "confidentiality", "payment", "invoice",
+            "terms", "notice", "days", "penalty", "governing", "warranty",
+        ],
+    ),
 ]
 
 

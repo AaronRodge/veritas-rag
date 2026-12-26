@@ -6,4 +6,5 @@ __pycache__/
 .env.local
 .env.*.local
 demo_upload_*.pdf
+demo_business_*.xlsx
 .DS_Store

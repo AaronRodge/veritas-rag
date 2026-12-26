@@ -16,6 +16,21 @@ class Chunk(BaseModel):
     token_estimate: int
 
 
+class ParsedTable(BaseModel):
+    sheet_name: str
+    page_num: int = 1
+    headers: list[str]
+    rows: list[dict[str, str]]
+    summary_rows: list[dict[str, str]] = Field(default_factory=list)
+    numeric_columns: list[str] = Field(default_factory=list)
+    percent_columns: list[str] = Field(default_factory=list)
+    currency_symbols: dict[str, str] = Field(default_factory=dict)
+    categorical_columns: list[str] = Field(default_factory=list)
+    label_column: Optional[str] = None
+    notes: list[str] = Field(default_factory=list)
+    total_row_count: int = 0
+
+
 class DocumentSummary(BaseModel):
     doc_id: str
     filename: str
@@ -23,7 +38,11 @@ class DocumentSummary(BaseModel):
     chunk_count: int
     char_count: int
     source_type: Literal["sample", "upload"] = "upload"
+    file_format: str = "md"
+    table_count: int = 0
+    row_count: int = 0
     extracted_pages: Optional[list[tuple[int, str]]] = None
+    extracted_tables: Optional[list[ParsedTable]] = None
 
 
 class RetrievalHit(BaseModel):
@@ -52,6 +71,8 @@ class EphemeralDoc(BaseModel):
     filename: str
     pages: list[tuple[int, str]]
     source_type: Literal["sample", "upload"] = "upload"
+    file_format: str = "txt"
+    tables: list[ParsedTable] = Field(default_factory=list)
 
 
 class QueryRequest(BaseModel):
